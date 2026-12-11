@@ -13,7 +13,7 @@ on:
         default: arm64-v8a
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -48,3 +48,17 @@ jobs:
         with:
           name: SmartDNS-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      # 把 APK 挂到当前最新的 runtime release 上，手机浏览器点开就能装，
+      # 同时不影响 releases/latest/download/manifest.json 这个固定地址。
+      - name: 上传 APK 到 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ABI: ${{ inputs.runtime_abi }}
+        run: |
+          set -euo pipefail
+          TAG="$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
+          test -n "$TAG"
+          cp app/build/outputs/apk/debug/app-debug.apk "SmartDNS-Android-${ABI}.apk"
+          gh release upload "$TAG" "SmartDNS-Android-${ABI}.apk" --clobber
+          echo "已上传到 https://github.com/${{ github.repository }}/releases/tag/$TAG"

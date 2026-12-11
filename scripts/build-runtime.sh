@@ -117,7 +117,7 @@ mkdir -p "$STAGE"/bin "$STAGE"/lib "$STAGE"/www "$STAGE"/conf
 install -m 0755 "$SRC/src/smartdns" "$STAGE/bin/smartdns"
 
 # OpenSSL 动态库：保留真实文件名（libssl.so.3 之类），解引用软链接
-for f in "$WORK"/ssl/lib/libssl.so.* "$WORK"/ssl/lib/libcrypto.so.*; do
+for f in "$WORK"/ssl/lib/lib*.so*; do
   [ -e "$f" ] || continue
   cp -L "$f" "$STAGE/lib/$(basename "$f")"
 done
