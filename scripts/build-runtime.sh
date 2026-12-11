@@ -19,7 +19,7 @@ OUT_DIR="${3:-dist}"
 
 : "${ANDROID_NDK_ROOT:?请设置 ANDROID_NDK_ROOT（NDK r26+）}"
 
-API="${ANDROID_API:-26}"
+API="${ANDROID_API:-28}"
 OPENSSL_VERSION="${OPENSSL_VERSION:-3.3.2}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 WEBUI_DIR="${WEBUI_DIR:-}"
