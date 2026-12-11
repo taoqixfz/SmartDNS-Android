@@ -98,6 +98,31 @@ object RuntimeInstaller {
         }
     }
 
+    /**
+     * Android 没有 /etc/ssl/certs，smartdns 启动时会报
+     * “load system CA certificate failed, disable upstream certificate verification”，
+     * 也就是 DoH/DoT 的证书校验被关掉（能被中间人伪造）。
+     *
+     * 这里把 APK 里的 cacert.pem 放到 runtime/conf/ 并在配置里补一行 ca-file。
+     */
+    fun ensureCaFile(ctx: Context) {
+        runCatching {
+            ensureDirs(ctx)
+            val pem = File(confDir(ctx), "cacert.pem")
+            if (!pem.isFile || pem.length() < 1024) {
+                ctx.assets.open("cacert.pem").use { input ->
+                    pem.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            val conf = confFile(ctx)
+            if (!conf.isFile) return
+            val text = conf.readText()
+            if (text.lineSequence().any { it.substringBefore('#').trim().startsWith("ca-file") }) return
+            conf.appendText("\n# 由 App 自动补充：DoH/DoT 上游证书校验用的 CA 包\nca-file ${pem.absolutePath}\n")
+            AppState.log("配置补全：ca-file → ${pem.absolutePath}")
+        }
+    }
+
     /** 首次启动写入默认配置；已存在则不动（升级不覆盖用户配置）。 */
     fun ensureDefaultConfig(ctx: Context) {
         val target = confFile(ctx)

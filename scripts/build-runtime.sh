@@ -190,6 +190,15 @@ fi
 echo "$TAG" > "$STAGE/VERSION"
 cp "$(dirname "$0")/../app/src/main/assets/smartdns.conf" "$STAGE/conf/smartdns.conf.default"
 
+# CA 证书包：Android 上没有 /etc/ssl/certs，DoH/DoT 会因为找不到 CA 而静默关闭证书校验
+APP_CA="$(dirname "$0")/../app/src/main/assets/cacert.pem"
+if [ -f "$APP_CA" ]; then
+  cp "$APP_CA" "$STAGE/conf/cacert.pem"
+  echo ">> CA 证书: $(wc -c < "$STAGE/conf/cacert.pem") 字节"
+else
+  echo "!! 缺少 app/src/main/assets/cacert.pem，DoH/DoT 将不校验证书" >&2
+fi
+
 # ---------------- 打包 ----------------
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"

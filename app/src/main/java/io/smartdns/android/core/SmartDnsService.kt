@@ -37,11 +37,13 @@ class SmartDnsService : Service() {
         private const val NOTIF_ID = 1001
 
         fun start(ctx: Context) {
+            Prefs(ctx).engineWanted = true
             val intent = Intent(ctx, SmartDnsService::class.java).setAction(ACTION_START)
             ContextCompat.startForegroundService(ctx, intent)
         }
 
         fun stop(ctx: Context) {
+            Prefs(ctx).engineWanted = false
             val intent = Intent(ctx, SmartDnsService::class.java).setAction(ACTION_STOP)
             runCatching { ctx.startService(intent) }
         }
@@ -77,7 +79,16 @@ class SmartDnsService : Service() {
                 if (!wantRunning) startEngine()
             }
             ACTION_START -> startEngine()
-            else -> if (!wantRunning) startEngine()
+            // intent 为空 = 系统把服务重新拉起来（START_STICKY）。
+            // 只有用户上次是要它跑着的，才接着跑；用户点过「停止」就不再自己起来。
+            else -> if (!wantRunning) {
+                if (prefs.engineWanted) {
+                    startEngine()
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
         }
         return START_STICKY
     }
@@ -96,8 +107,10 @@ class SmartDnsService : Service() {
     private fun startEngine() {
         if (job?.isActive == true) return
         wantRunning = true
+        prefs.engineWanted = true
         RuntimeInstaller.migrateLegacyPort(this)
         RuntimeInstaller.ensureLogFile(this)
+        RuntimeInstaller.ensureCaFile(this)
         RuntimeInstaller.ensureDefaultConfig(this)
 
         if (!RuntimeInstaller.isInstalled(this)) {
@@ -115,6 +128,12 @@ class SmartDnsService : Service() {
     private suspend fun supervise() {
         var failures = 0
         while (wantRunning) {
+            // 每次（重）拉起前都过一遍：用户可能刚改过配置
+            runCatching {
+                RuntimeInstaller.migrateLegacyPort(this)
+                RuntimeInstaller.ensureLogFile(this)
+                RuntimeInstaller.ensureCaFile(this)
+            }
             val p = launchProcess()
             if (p == null) {
                 failures++
@@ -122,6 +141,7 @@ class SmartDnsService : Service() {
                     AppState.engineRunning.value = false
                     updateNotification("启动失败，请查看日志")
                     wantRunning = false
+                    prefs.engineWanted = false
                     break
                 }
                 delay(1500)
@@ -146,6 +166,7 @@ class SmartDnsService : Service() {
                 AppState.log("内核反复退出（code=$code），已停止自动重启")
                 updateNotification("已停止（内核异常）")
                 wantRunning = false
+                prefs.engineWanted = false
                 break
             }
             AppState.log("内核退出（code=$code），2 秒后重启")
@@ -195,6 +216,7 @@ class SmartDnsService : Service() {
 
     private fun stopEngine() {
         wantRunning = false
+        prefs.engineWanted = false
         runCatching { process?.destroy() }
         process = null
         job?.cancel()

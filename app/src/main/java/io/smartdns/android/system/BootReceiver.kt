@@ -15,7 +15,9 @@ class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        // 只在真正开机时自启。安装/覆盖安装（MY_PACKAGE_REPLACED）不拉起内核，
+        // 否则用户装完第一次打开 App 就会看到内核「自己跑起来了」。
+        if (action != Intent.ACTION_BOOT_COMPLETED) return
 
         val prefs = Prefs(context)
         if (!prefs.autoStart) return

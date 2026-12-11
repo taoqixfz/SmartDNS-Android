@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.smartdns.android.core.AppState
 import io.smartdns.android.core.Prefs
+import io.smartdns.android.core.RuntimeConfig
+import io.smartdns.android.core.RuntimeConfigReader
 import io.smartdns.android.core.RuntimeInstaller
 import io.smartdns.android.core.SmartDnsService
 import io.smartdns.android.update.KernelInstaller
@@ -71,6 +73,9 @@ fun MainScreen(
     val vpnRunning by AppState.vpnRunning.collectAsState()
     val version by AppState.runtimeVersion.collectAsState()
     val logs by AppState.logs.collectAsState()
+
+    // 首页展示的地址/端口全部来自 conf/smartdns.conf，内核重启或版本变化时重新读一次
+    val cfg = remember(engineRunning, version) { RuntimeConfigReader.read(context) }
 
     var tab by remember { mutableIntStateOf(0) }
 
@@ -107,6 +112,7 @@ fun MainScreen(
                     engineRunning = engineRunning,
                     vpnRunning = vpnRunning,
                     version = version,
+                    cfg = cfg,
                     installed = RuntimeInstaller.isInstalled(context),
                     onStart = { SmartDnsService.start(context) },
                     onStop = { SmartDnsService.stop(context) },
@@ -178,6 +184,7 @@ private fun HomeTab(
     engineRunning: Boolean,
     vpnRunning: Boolean,
     version: String,
+    cfg: RuntimeConfig,
     installed: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
@@ -199,7 +206,8 @@ private fun HomeTab(
                 InfoRow("内核版本", version.ifBlank { "未安装" })
                 InfoRow("内核进程", if (engineRunning) "运行中" else "已停止")
                 InfoRow("DNS 接管", if (vpnRunning) "已接管（仅 DNS）" else "未接管")
-                InfoRow("监听地址", "127.0.0.1:6053 · 控制台 :6080")
+                InfoRow("监听地址", cfg.bindText)
+                InfoRow("控制台", cfg.uiText)
             }
         }
 
@@ -432,11 +440,19 @@ private fun SettingsTab(onOpenWebUi: () -> Unit) {
         HorizontalDivider()
 
         Text("启动与接管", style = MaterialTheme.typography.titleMedium)
-        SwitchRow("开机自动启动内核", autoStart) {
+        SwitchRow(
+            title = "开机自动启动内核",
+            hint = "默认关闭。打开后只影响手机重启；App 被打开时不会自己启动内核，点过「停止」也不会自己恢复。",
+            checked = autoStart
+        ) {
             autoStart = it
             prefs.autoStart = it
         }
-        SwitchRow("允许应用绕过 VPN", allowBypass) {
+        SwitchRow(
+            title = "允许应用绕过 VPN",
+            hint = "默认关闭。打开后系统允许其他应用不经过本 VPN，用于和别的 VPN、企业内网共存；一般场景保持关闭，DNS 接管更彻底。",
+            checked = allowBypass
+        ) {
             allowBypass = it
             prefs.allowBypass = it
         }
@@ -464,12 +480,19 @@ private fun SettingsTab(onOpenWebUi: () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }

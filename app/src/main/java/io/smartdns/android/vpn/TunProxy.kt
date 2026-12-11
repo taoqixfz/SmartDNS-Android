@@ -24,7 +24,8 @@ import java.util.concurrent.Executors
  */
 class TunProxy(
     tun: ParcelFileDescriptor,
-    private val upstreamPort: Int,
+    /** 每次查询时实时取端口：用户改了 conf 里的 bind 端口，重载内核后接管也能立刻跟上 */
+    private val upstreamPort: () -> Int,
     private val log: (String) -> Unit
 ) : Thread("smartdns-tun") {
 
@@ -173,7 +174,7 @@ class TunProxy(
             val loopback = InetAddress.getByName("127.0.0.1")
             DatagramSocket(InetSocketAddress(loopback, 0)).use { socket ->
                 socket.soTimeout = 3000
-                socket.send(DatagramPacket(query, query.size, loopback, upstreamPort))
+                socket.send(DatagramPacket(query, query.size, loopback, upstreamPort()))
                 val buf = ByteArray(8192)
                 val response = DatagramPacket(buf, buf.size)
                 socket.receive(response)

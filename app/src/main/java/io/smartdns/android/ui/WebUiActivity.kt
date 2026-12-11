@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.smartdns.android.core.AppState
+import io.smartdns.android.core.RuntimeConfigReader
 import io.smartdns.android.core.SmartDnsService
 
 /**
@@ -58,12 +59,15 @@ class WebUiActivity : ComponentActivity() {
             SmartDnsTheme {
                 val engineRunning by AppState.engineRunning.collectAsState()
                 var loadError by remember { mutableStateOf<String?>(null) }
+                // 控制台地址取自 conf/smartdns.conf 的 smartdns-ui.ip
+                val consoleUrl = remember { RuntimeConfigReader.read(this@WebUiActivity).uiUrl }
 
                 Column(Modifier.fillMaxSize()) {
                     Toolbar(
+                        subtitle = consoleUrl.removeSuffix("/"),
                         onReload = { webView?.reload() },
                         onOpenBrowser = {
-                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CONSOLE_URL))) }
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(consoleUrl))) }
                         }
                     )
 
@@ -124,7 +128,7 @@ class WebUiActivity : ComponentActivity() {
                                         }
                                     }
                                 }
-                                loadUrl(CONSOLE_URL)
+                                loadUrl(consoleUrl)
                                 webView = this
                             }
                         }
@@ -165,15 +169,24 @@ class WebUiActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val CONSOLE_URL = "http://127.0.0.1:6080/"
+        private const val TAG = "SmartDNS-WebUi"
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Toolbar(onReload: () -> Unit, onOpenBrowser: () -> Unit) {
+private fun Toolbar(subtitle: String, onReload: () -> Unit, onOpenBrowser: () -> Unit) {
     TopAppBar(
-        title = { Text("SmartDNS 控制台") },
+        title = {
+            Column {
+                Text("SmartDNS 控制台")
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
         actions = {
             IconButton(onClick = onReload) {
                 Icon(Icons.Filled.Refresh, contentDescription = "刷新")

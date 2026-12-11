@@ -155,7 +155,16 @@ object KernelInstaller {
                 }
                 "内核已更新到 ${manifest.version}"
             } catch (t: Throwable) {
-                "更新失败：${t.message}"
+                val msg = t.message ?: "未知错误"
+                when {
+                    msg.contains("404") ->
+                        "更新失败：HTTP 404。更新源地址不可访问——仓库必须是公开仓库，" +
+                            "且对应 release 里有 manifest.json（私有仓库的下载链接对 App 是 404）。"
+                    msg.contains("timeout", true) || msg.contains("timed out", true) ||
+                        msg.contains("Failed to connect", true) || msg.contains("SSL", true) ->
+                        "更新失败：连不上更新源。请检查网络能否访问 GitHub（可换 Wi-Fi / 关掉代理后重试）。"
+                    else -> "更新失败：$msg"
+                }
             }
         }
 }

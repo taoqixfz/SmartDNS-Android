@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import io.smartdns.android.core.AppState
 import io.smartdns.android.core.Notifications
 import io.smartdns.android.core.Prefs
+import io.smartdns.android.core.RuntimeConfigReader
 import io.smartdns.android.ui.MainActivity
 import java.net.Inet4Address
 
@@ -40,7 +41,6 @@ class DnsVpnService : VpnService() {
         private const val DNS_V4 = "10.111.222.2"
         private const val TUN_V6 = "fd00:53:53::3"
         private const val DNS_V6 = "fd00:53:53::2"
-        private const val UPSTREAM_PORT = 6053
 
         fun start(ctx: Context) {
             val intent = Intent(ctx, DnsVpnService::class.java).setAction(ACTION_START)
@@ -125,12 +125,28 @@ class DnsVpnService : VpnService() {
         }
 
         tun = fd
-        proxy = TunProxy(fd, UPSTREAM_PORT) { msg -> AppState.log(msg) }.also { it.start() }
+        // 端口实时取自 conf 里的 bind：用户改端口、重载内核后不用重开接管
+        proxy = TunProxy(fd, { currentUpstreamPort() }) { msg -> AppState.log(msg) }.also { it.start() }
         AppState.vpnRunning.value = true
-        AppState.log("DNS 接管已开启：$DNS_V4 → 127.0.0.1:$UPSTREAM_PORT")
+        val cfg = RuntimeConfigReader.read(this)
+        AppState.log("DNS 接管已开启：$DNS_V4 → ${cfg.bindHost}:${cfg.bindPort}")
         runCatching {
             getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notification("DNS 接管中"))
         }
+    }
+
+    private var cfgPort = 0
+    private var cfgPortMtime = -1L
+
+    /** 读 conf 里的 bind 端口，按文件修改时间做缓存，避免每条查询都读盘 */
+    private fun currentUpstreamPort(): Int {
+        val file = io.smartdns.android.core.RuntimeInstaller.confFile(this)
+        val mtime = file.lastModified()
+        if (cfgPort == 0 || mtime != cfgPortMtime) {
+            cfgPort = RuntimeConfigReader.read(this).bindPort
+            cfgPortMtime = mtime
+        }
+        return cfgPort
     }
 
     private fun stopTunnel() {
