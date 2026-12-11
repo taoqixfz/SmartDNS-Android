@@ -6,7 +6,8 @@
 
 - 仓库：https://github.com/taoqixfz/smartdns-android
 - CI 已跑通：`build-runtime` 用 NDK 27 编出内核 + Rust Dashboard 插件 + OpenSSL + Next.js 前端，产出 `runtime-<abi>.zip` 与 `manifest.json`；`build-apk` 把内核塞进 APK 并把成品挂到 release。
-- 可直接安装的包：最新 release 里的 `SmartDNS-Android-arm64-v8a.apk`（已内置 `Release48.5` 内核）。
+- 可直接安装的包：最新 release 里的 `SmartDNS-Android-arm64-v8a.apk`（已内置 `Release48.5` 内核，Release 构建约 13 MB）。
+- 和上游的关系、改了哪两处、配置项覆盖到哪、安装包体积怎么来的：见 `docs/上游一致性与配置适配.md`。
 - 还没做的一步：真机运行验证（本机模拟器受显卡驱动影响起不来），清单见 `docs/VERIFY.md`。
 ## 一句话架构
 
