@@ -2,6 +2,12 @@
 
 把 [pymumu/smartdns](https://github.com/pymumu/smartdns) 原样当内核跑起来，用 `VpnService` **只接管 53 端口**，界面直接复用上游 Dashboard（和 OpenWrt / 桌面端同一套），内核由 CI 从上游 tag 交叉编译后**热更新**——不 fork、不打补丁、不做长期维护。
 
+## 现在到哪一步了
+
+- 仓库：https://github.com/taoqixfz/smartdns-android
+- CI 已跑通：`build-runtime` 用 NDK 27 编出内核 + Rust Dashboard 插件 + OpenSSL + Next.js 前端，产出 `runtime-<abi>.zip` 与 `manifest.json`；`build-apk` 把内核塞进 APK 并把成品挂到 release。
+- 可直接安装的包：最新 release 里的 `SmartDNS-Android-arm64-v8a.apk`（已内置 `Release48.5` 内核）。
+- 还没做的一步：真机运行验证（本机模拟器受显卡驱动影响起不来），清单见 `docs/VERIFY.md`。
 ## 一句话架构
 
 ```
@@ -93,7 +99,7 @@ bash scripts/build-runtime.sh arm64-v8a latest dist   # 需要先准备好前端
 
 1. 查 `pymumu/smartdns` 的最新 release tag；若 `runtime-<tag>` 已存在就直接跳过（幂等，不会重复编译）；
 2. 矩阵编译 `arm64-v8a` / `armeabi-v7a` / `x86_64`：先编 OpenSSL（`android-arm64` 等 target），再用 NDK toolchain 编 smartdns；
-3. 产物按 `bin/lib/www/conf/VERSION` 规整成 `runtime-<abi>.zip`；
+3. 产物按 `bin/lib/www/conf/VERSION` 规整成 `runtime-<abi>.zip`（含 `bin/smartdns`、`lib/smartdns_ui.so`、`lib/libssl.so`、`lib/libcrypto.so`、前端静态文件）；
 4. 生成 `manifest.json` 并发布 release，标记 latest。
 
 `manifest.json` 长这样（App 只认这个结构）：
@@ -139,6 +145,7 @@ scripts/build-runtime.sh       单 ABI 交叉编译 + 打包（CI 与本地共�
 - **真机尚未验证**。内核已由 CI 用 NDK 27 交叉编译成功（smartdns + OpenSSL + Rust 插件 + Next.js 前端全部打进 runtime 包），但 App 还没在任何安卓设备上启动过；检查清单见 `docs/VERIFY.md`。
 - **minSdk 28**：内核依赖 bionic 自 API 28 才提供的 `glob()`，所以 `app/build.gradle.kts` 的 `minSdk` 与编译 API 都是 28（Android 9+）。
 - **插件路径**：配置里写的是绝对路径 `plugin @RUNTIME@/lib/smartdns_ui.so`，不依赖 `LD_LIBRARY_PATH` 的搜索顺序。
+- **WebUI 的 Terminal 页在 Android 上被关掉**：上游把 pty 转发写成了 `#[cfg(target_os = "linux")]` 但路由处无条件调用，Android 编不过，CI 在编译期把这条路由 cfg 掉（见 `scripts/build-runtime.sh`），其余页面不受影响。
 - **TCP 53 不转发**：只处理 UDP。响应被截断时客户端会退到 TCP，此时会失败——smartdns 默认返回完整答复，实际很少触发，`TunProxy` 里已做一次性告警。
 - **私人 DNS**：系统设置里指定了 DoT 主机名时，DoT 走 853 端口，不经过本接管，需要在系统设置里改为「自动/关闭」。
 - **应用自带 DoH**：浏览器、部分 App 内置 DoH 会绕过系统 DNS，这是 DNS 层方案的共性限制（DITING 的简洁模式同理），要彻底接管只能做全隧道。
