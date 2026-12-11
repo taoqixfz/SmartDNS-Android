@@ -64,7 +64,9 @@ tar -xzf "$WORK/openssl.tgz" -C "$WORK/ssl-src" --strip-components=1
 
 (
   cd "$WORK/ssl-src"
-  # 显式传入 CC/AR，避免 OpenSSL 的 android target 去找已经不存在的 *-gcc
+  # OpenSSL 的 android target 用 `which(clang)` 判断 NDK，必须让 NDK 的 clang 排在 PATH 最前，
+  # 否则它会退回去找早已不存在的 <triple>-gcc
+  export PATH="$TC/bin:$PATH"
   ./Configure "$SSL_TARGET" -D__ANDROID_API__="$API" \
       CC="$CC" AR="$AR" RANLIB="$RANLIB" \
       --prefix="$WORK/ssl" --openssldir="$WORK/ssl" \
