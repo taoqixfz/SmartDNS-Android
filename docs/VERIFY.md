@@ -35,7 +35,7 @@ adb shell run-as io.smartdns.android cat files/runtime/log/smartdns.log | tail -
 典型报错 → 处理：
 - `library "libcrypto.so.3" not found`：`lib/` 里缺库，或 `LD_LIBRARY_PATH` 没生效。
 - `Permission denied`：`bin/smartdns` 没有 0755，`RuntimeInstaller.makeExecutable` 里改。
-- `bind: Address already in use`：5353 被占，改配置里的端口并同步改 `TunProxy` 的 `upstreamPort`。
+- `bind: Address already in use`：Android 的 5353 被系统 mDNS（mdnsd）占用，内核请用 6053；改端口时要同步 `DnsVpnService.UPSTREAM_PORT`。
 
 ## 2. Dashboard 通不通
 

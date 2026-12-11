@@ -21,7 +21,7 @@ import java.net.Inet4Address
  * 做法（与 DITING 的「简洁模式」、RethinkDNS 的 DNS-only 思路一致）：
  * 1. 建一个只包含虚拟 DNS 地址（以及当前物理网络的 DNS 服务器地址）的 tun；
  * 2. 系统把所有发往这些地址的 53 端口查询丢进 tun；
- * 3. [TunProxy] 解出 DNS 报文，转给本机 smartdns（127.0.0.1:5353），再把答复封装回 tun。
+ * 3. [TunProxy] 解出 DNS 报文，转给本机 smartdns（127.0.0.1:6053），再把答复封装回 tun。
  *
  * 这样：
  * - 其余流量仍走物理网络直连，不经过隧道，不损失速度，也不需要用户态 TCP/IP 栈；
@@ -40,7 +40,7 @@ class DnsVpnService : VpnService() {
         private const val DNS_V4 = "10.111.222.2"
         private const val TUN_V6 = "fd00:53:53::3"
         private const val DNS_V6 = "fd00:53:53::2"
-        private const val UPSTREAM_PORT = 5353
+        private const val UPSTREAM_PORT = 6053
 
         fun start(ctx: Context) {
             val intent = Intent(ctx, DnsVpnService::class.java).setAction(ACTION_START)

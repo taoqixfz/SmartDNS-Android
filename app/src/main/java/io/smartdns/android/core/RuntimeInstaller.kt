@@ -50,6 +50,54 @@ object RuntimeInstaller {
             .forEach { it.mkdirs() }
     }
 
+    /**
+     * 内核启动前把日志文件「变成一个普通文件」。
+     *
+     * 原因：smartdns 内部会对自己配置的 log-file 路径做一次“建目录”动作
+     * （src/smartdns.c 的 create_dir_with_perm(_smartdns_log_path())）。
+     * 在 Android 上，当 log-file 的父目录已存在、而日志文件本身还不存在时，
+     * 这一步会把日志路径建成一个同名**目录**，随后 tlog 打开它报
+     * “open log file ... failed, Is a directory”，内核启动即失败（exit 255）。
+     * 预先建好空文件就能绕开这条路径。
+     */
+    fun ensureLogFile(ctx: Context) {
+        ensureDirs(ctx)
+        runCatching {
+            touchAsFile(File(logDir(ctx), "smartdns.log"))
+            val conf = confFile(ctx)
+            if (conf.isFile) {
+                conf.readLines().forEach { raw ->
+                    val line = raw.substringBefore('#').trim()
+                    if (line.startsWith("log-file ")) {
+                        val p = line.removePrefix("log-file ").trim()
+                        if (p.isNotEmpty()) touchAsFile(File(p))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Android 上 5353 被系统 mDNS（mdnsd）占着，内核绑不上。
+     * 老配置里的 5353 自动迁移到 6053（与 DnsVpnService 的 UPSTREAM_PORT 保持一致）。
+     */
+    fun migrateLegacyPort(ctx: Context) {
+        val f = confFile(ctx)
+        if (!f.isFile) return
+        val text = f.readText()
+        if (!text.contains("127.0.0.1:5353")) return
+        f.writeText(text.replace("127.0.0.1:5353", "127.0.0.1:6053"))
+        AppState.log("配置迁移：监听端口 5353 → 6053（5353 被系统 mDNS 占用）")
+    }
+
+    private fun touchAsFile(f: File) {
+        if (f.isDirectory) f.deleteRecursively()
+        if (!f.exists()) {
+            f.parentFile?.mkdirs()
+            runCatching { f.createNewFile() }
+        }
+    }
+
     /** 首次启动写入默认配置；已存在则不动（升级不覆盖用户配置）。 */
     fun ensureDefaultConfig(ctx: Context) {
         val target = confFile(ctx)

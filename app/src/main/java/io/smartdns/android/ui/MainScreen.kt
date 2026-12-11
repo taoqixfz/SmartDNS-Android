@@ -199,7 +199,7 @@ private fun HomeTab(
                 InfoRow("内核版本", version.ifBlank { "未安装" })
                 InfoRow("内核进程", if (engineRunning) "运行中" else "已停止")
                 InfoRow("DNS 接管", if (vpnRunning) "已接管（仅 DNS）" else "未接管")
-                InfoRow("监听地址", "127.0.0.1:5353 · 控制台 :6080")
+                InfoRow("监听地址", "127.0.0.1:6053 · 控制台 :6080")
             }
         }
 

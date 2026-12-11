@@ -96,7 +96,8 @@ class SmartDnsService : Service() {
     private fun startEngine() {
         if (job?.isActive == true) return
         wantRunning = true
-        RuntimeInstaller.ensureDirs(this)
+        RuntimeInstaller.migrateLegacyPort(this)
+        RuntimeInstaller.ensureLogFile(this)
         RuntimeInstaller.ensureDefaultConfig(this)
 
         if (!RuntimeInstaller.isInstalled(this)) {
