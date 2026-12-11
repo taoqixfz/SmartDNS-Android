@@ -98,17 +98,26 @@ make -C "$SRC/src" -j"$JOBS" \
 # ---------------- Dashboard 后端（Rust 插件） ----------------
 echo ">> 编译 Dashboard 插件 plugin/smartdns-ui"
 if [ -d "$SRC/plugin/smartdns-ui" ]; then
+  # 包一层 CC：NDK 的 clang 用 --print-sysroot 拿不到 sysroot，
+  # 而插件的 build.rs 正好靠它给 bindgen 传 --sysroot，所以这里补上
+  CCWRAP="$WORK/cc-android.sh"
+  cat > "$CCWRAP" <<EOF
+#!/bin/sh
+if [ "\$1" = "--print-sysroot" ]; then echo "$TC/sysroot"; exit 0; fi
+exec "$CC" "\$@"
+EOF
+  chmod +x "$CCWRAP"
+
   (
     cd "$SRC/plugin/smartdns-ui"
-    export CC="$CC" AR="$AR" RANLIB="$RANLIB"
+    export CC="$CCWRAP" AR="$AR" RANLIB="$RANLIB"
     export CARGO_TARGET_DIR="$PWD/target"
-    # bindgen 要自己找 NDK 的 sysroot（libclang 不认 -print-sysroot 的结果）
     export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$TC/sysroot --target=${CLANG_TRIPLE}${API}"
-    export RUSTFLAGS="-C linker=$CC -C link-arg=-Wl,--allow-shlib-undefined"
+    export RUSTFLAGS="-C linker=$CCWRAP -C link-arg=-Wl,--allow-shlib-undefined"
     export PATH="$PATH:$HOME/.cargo/bin"
     cargo build --release --target "$RUST_TARGET" --features build-release
     cp "target/$RUST_TARGET/release/libsmartdns_ui.so" "target/smartdns_ui.so"
-  ) || echo "!! Dashboard 插件编译失败，App 仍可运行（只是没有 WebUI）" >&2
+  ) || { echo "!! Dashboard 插件编译失败" >&2; exit 5; }
 else
   echo "!! 上游源码里没有 plugin/smartdns-ui，跳过 Dashboard" >&2
 fi
