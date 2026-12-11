@@ -97,8 +97,8 @@ jobs:
             rust: aarch64-linux-android
           - abi: x86_64
             rust: x86_64-linux-android
-          - abi: x86
-            rust: i686-linux-android
+          # x86（32 位）暂不构建：上游 Dashboard 插件在 i686 上有类型不匹配，编不过。
+          # 真机都是 arm64，模拟器用 x86_64 足够。
     steps:
       - uses: actions/checkout@v4
 
