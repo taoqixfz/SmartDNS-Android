@@ -9,7 +9,7 @@ on:
       runtime_abi:
         description: "要内置的内核 ABI"
         type: choice
-        options: [arm64-v8a, armeabi-v7a, x86_64]
+        options: [arm64-v8a, x86_64]
         default: arm64-v8a
 
 permissions:

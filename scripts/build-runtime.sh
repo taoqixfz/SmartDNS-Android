@@ -81,6 +81,21 @@ git clone --depth 1 --branch "$TAG" https://github.com/pymumu/smartdns.git "$WOR
   || git clone --depth 1 https://github.com/pymumu/smartdns.git "$WORK/smartdns"
 SRC="$WORK/smartdns"
 
+# 上游把 WebUI 的 Terminal（pty 双向转发）写成了 Linux 专用：
+# 函数体带 #[cfg(target_os = "linux")]，但路由处无条件调用，Android 上会直接编不过。
+# 这里只在编译期把「路由调用」关掉，Terminal 页面在手机上本来也没有意义。
+if grep -q 'serve_term(websocket)' "$SRC/plugin/smartdns-ui/src/http_server_api.rs" 2>/dev/null; then
+  before="$(cksum "$SRC/plugin/smartdns-ui/src/http_server_api.rs")"
+  perl -0pi -e 's/(\n(\s*))if let Err\(e\) = http_server_stream::serve_term\(websocket\)\.await \{/$1#[cfg(not(target_os = "android"))]$1if let Err(e) = http_server_stream::serve_term(websocket).await {/' \
+    "$SRC/plugin/smartdns-ui/src/http_server_api.rs"
+  after="$(cksum "$SRC/plugin/smartdns-ui/src/http_server_api.rs")"
+  if [ "$before" = "$after" ]; then
+    echo "!! Terminal 路由补丁未生效（上游结构可能已变），插件大概率编不过" >&2
+  else
+    echo ">> 已在编译期关闭 Android 上的 WebUI Terminal 路由"
+  fi
+fi
+
 # ---------------- 内核 ----------------
 echo ">> 编译内核 src/smartdns"
 COMPAT="$(cd "$(dirname "$0")" && pwd)/android-compat.h"
