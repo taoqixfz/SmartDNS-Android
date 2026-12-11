@@ -102,7 +102,7 @@ if [ -d "$SRC/plugin/smartdns-ui" ]; then
     cd "$SRC/plugin/smartdns-ui"
     CC="$CC" RUSTFLAGS="-C linker=$CC -C link-arg=-Wl,--allow-shlib-undefined" \
     CARGO_BUILD_TARGET="$RUST_TARGET" \
-    CARGO_BUILD_ARGS="--release --target=$RUST_TARGET" \
+    CARGO_BUILD_ARGS="--target=$RUST_TARGET" \
     PATH="$PATH:$HOME/.cargo/bin" \
       make all
   ) || echo "!! Dashboard 插件编译失败，App 仍可运行（只是没有 WebUI）" >&2
@@ -146,6 +146,7 @@ cp "$(dirname "$0")/../app/src/main/assets/smartdns.conf" "$STAGE/conf/smartdns.
 
 # ---------------- 打包 ----------------
 mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 OUT_ZIP="$OUT_DIR/runtime-$ABI.zip"
 rm -f "$OUT_ZIP"
 ( cd "$STAGE" && zip -qr -y "$OUT_ZIP" bin lib www conf VERSION )
