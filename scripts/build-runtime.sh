@@ -100,7 +100,7 @@ echo ">> 编译 Dashboard 插件 plugin/smartdns-ui"
 if [ -d "$SRC/plugin/smartdns-ui" ]; then
   (
     cd "$SRC/plugin/smartdns-ui"
-    CC="$CC" RUSTFLAGS="-C linker=$CC -C link-arg=-Wl,--allow-shlib-undefined" \
+    CC="$CC" AR="$AR" RANLIB="$RANLIB" RUSTFLAGS="-C linker=$CC -C link-arg=-Wl,--allow-shlib-undefined" \
     CARGO_BUILD_TARGET="$RUST_TARGET" \
     CARGO_BUILD_ARGS="--target=$RUST_TARGET" \
     PATH="$PATH:$HOME/.cargo/bin" \
@@ -116,9 +116,11 @@ mkdir -p "$STAGE"/bin "$STAGE"/lib "$STAGE"/www "$STAGE"/conf
 
 install -m 0755 "$SRC/src/smartdns" "$STAGE/bin/smartdns"
 
-# OpenSSL 动态库（解引用软链接）
-cp -aL "$WORK/ssl/lib/"libssl.so*  "$STAGE/lib/" 2>/dev/null || true
-cp -aL "$WORK/ssl/lib/"libcrypto.so* "$STAGE/lib/" 2>/dev/null || true
+# OpenSSL 动态库：保留真实文件名（libssl.so.3 之类），解引用软链接
+for f in "$WORK"/ssl/lib/libssl.so.* "$WORK"/ssl/lib/libcrypto.so.*; do
+  [ -e "$f" ] || continue
+  cp -L "$f" "$STAGE/lib/$(basename "$f")"
+done
 
 # Dashboard 插件
 UI_SO="$(find "$SRC/plugin/smartdns-ui" -maxdepth 4 -type f -name 'smartdns_ui.so' 2>/dev/null | head -1)"
