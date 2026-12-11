@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">SmartDNS</string>
+    <string name="webui_title">SmartDNS 控制台</string>
+    <string name="tile_label">SmartDNS</string>
+</resources>

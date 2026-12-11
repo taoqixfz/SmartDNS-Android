@@ -1,0 +1,201 @@
+name: build-runtime
+
+# 每天检查上游 pymumu/smartdns 的 release；有新版本就用 NDK 交叉编译内核、
+# Dashboard 插件（Rust）和前端（Next.js），发布 runtime-<tag>。
+#
+# App 端只需要一个固定地址：
+#   https://github.com/<owner>/<repo>/releases/latest/download/manifest.json
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "smartdns tag，留空表示取最新 release"
+        required: false
+      force:
+        description: "已存在同名 release 时是否强制重编"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-runtime
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      build: ${{ steps.resolve.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="$(curl -fsSL https://api.github.com/repos/pymumu/smartdns/releases/latest | jq -r '.tag_name // empty')"
+          fi
+          echo "上游 tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ -z "$TAG" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          elif [ "$FORCE" = "true" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif gh release view "runtime-$TAG" >/dev/null 2>&1; then
+            echo "runtime-$TAG 已存在，跳过"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  webui:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 构建 Dashboard 前端（pymumu/smartdns-webui）
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/pymumu/smartdns-webui.git webui
+          cd webui
+          npm ci --no-audit --no-fund
+          NODE_ENV=production npx next build
+          test -f out/index.html
+          du -sh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webui-out
+          path: webui/out
+          if-no-files-found: error
+
+  build:
+    needs: [resolve, webui]
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            rust: aarch64-linux-android
+          - abi: armeabi-v7a
+            rust: armv7-linux-androideabi
+          - abi: x86_64
+            rust: x86_64-linux-android
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备 NDK
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: 准备 Rust（含 Android target）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust }}
+
+      - name: 准备 bindgen 与 libclang
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev zip
+          cargo install --force --locked bindgen-cli
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: webui-out
+          path: ${{ github.workspace }}/webui
+
+      - name: 交叉编译 smartdns (${{ matrix.abi }})
+        env:
+          WEBUI_DIR: ${{ github.workspace }}/webui
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-runtime.sh
+          bash scripts/build-runtime.sh "${{ matrix.abi }}" "${{ needs.resolve.outputs.tag }}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.abi }}
+          path: dist/runtime-${{ matrix.abi }}.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [resolve, build]
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: runtime-*
+          merge-multiple: true
+
+      - name: 生成 manifest.json
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, glob, datetime
+
+          tag = os.environ["TAG"]
+          repo = os.environ["REPO"]
+          assets = {}
+          for path in sorted(glob.glob("dist/runtime-*.zip")):
+              abi = os.path.basename(path)[len("runtime-"):-len(".zip")]
+              with open(path, "rb") as fh:
+                  data = fh.read()
+              assets[abi] = {
+                  "url": f"https://github.com/{repo}/releases/download/runtime-{tag}/runtime-{abi}.zip",
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+              }
+          manifest = {
+              "version": tag,
+              "upstream": "pymumu/smartdns",
+              "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "assets": assets,
+          }
+          with open("dist/manifest.json", "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, ensure_ascii=False, indent=2)
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+          ls -lh dist
+
+      - name: 发布 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release delete "runtime-$TAG" --yes >/dev/null 2>&1 || true
+          gh release create "runtime-$TAG" \
+            dist/runtime-*.zip dist/manifest.json \
+            --title "SmartDNS runtime $TAG" \
+            --notes "由 CI 从 pymumu/smartdns@$TAG 交叉编译（NDK 27）。App 通过 manifest.json 自动升级内核，无需重装 APK。" \
+            --latest

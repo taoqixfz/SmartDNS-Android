@@ -1,0 +1,475 @@
+package io.smartdns.android.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.smartdns.android.core.AppState
+import io.smartdns.android.core.Prefs
+import io.smartdns.android.core.RuntimeInstaller
+import io.smartdns.android.core.SmartDnsService
+import io.smartdns.android.update.KernelInstaller
+import io.smartdns.android.vpn.DnsVpnService
+import kotlinx.coroutines.launch
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen(
+    onRequestVpn: () -> Unit,
+    onOpenWebUi: () -> Unit
+) {
+    val context = LocalContext.current
+    val engineRunning by AppState.engineRunning.collectAsState()
+    val vpnRunning by AppState.vpnRunning.collectAsState()
+    val version by AppState.runtimeVersion.collectAsState()
+    val logs by AppState.logs.collectAsState()
+
+    var tab by remember { mutableIntStateOf(0) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("SmartDNS") },
+                actions = {
+                    TextButton(onClick = onOpenWebUi) { Text("控制台") }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+        ) {
+            StatusHeader(engineRunning, vpnRunning, version)
+
+            TabRow(selectedTabIndex = tab) {
+                val titles = listOf("首页", "配置", "日志", "设置")
+                titles.forEachIndexed { index, title ->
+                    Tab(
+                        selected = tab == index,
+                        onClick = { tab = index },
+                        text = { Text(title) }
+                    )
+                }
+            }
+
+            when (tab) {
+                0 -> HomeTab(
+                    engineRunning = engineRunning,
+                    vpnRunning = vpnRunning,
+                    version = version,
+                    installed = RuntimeInstaller.isInstalled(context),
+                    onStart = { SmartDnsService.start(context) },
+                    onStop = { SmartDnsService.stop(context) },
+                    onRestart = { SmartDnsService.restart(context) },
+                    onToggleVpn = {
+                        if (vpnRunning) {
+                            DnsVpnService.stop(context)
+                        } else {
+                            if (!engineRunning) SmartDnsService.start(context)
+                            onRequestVpn()
+                        }
+                    },
+                    onOpenWebUi = onOpenWebUi,
+                    onGoSettings = { tab = 3 }
+                )
+
+                1 -> ConfigTab()
+                2 -> LogTab(logs)
+                else -> SettingsTab(onOpenWebUi = onOpenWebUi)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusHeader(engine: Boolean, vpn: Boolean, version: String) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusDot(engine)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (engine) "内核运行中" else "内核已停止",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.width(12.dp))
+            StatusDot(vpn)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (vpn) "DNS 已接管" else "未接管",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = version.ifBlank { "无内核" },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusDot(active: Boolean) {
+    Surface(
+        modifier = Modifier.size(9.dp),
+        shape = MaterialTheme.shapes.small,
+        color = if (active) Color(0xFF2E9E4F) else MaterialTheme.colorScheme.outline
+    ) {}
+}
+
+@Composable
+private fun HomeTab(
+    engineRunning: Boolean,
+    vpnRunning: Boolean,
+    version: String,
+    installed: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onRestart: () -> Unit,
+    onToggleVpn: () -> Unit,
+    onOpenWebUi: () -> Unit,
+    onGoSettings: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("运行状态", style = MaterialTheme.typography.titleMedium)
+                InfoRow("内核版本", version.ifBlank { "未安装" })
+                InfoRow("内核进程", if (engineRunning) "运行中" else "已停止")
+                InfoRow("DNS 接管", if (vpnRunning) "已接管（仅 DNS）" else "未接管")
+                InfoRow("监听地址", "127.0.0.1:5353 · 控制台 :6080")
+            }
+        }
+
+        if (!installed) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("还没有安装内核", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "内核由 CI 从上游 pymumu/smartdns 编译，可在「设置」里填入更新源后一键下载。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedButton(onClick = onGoSettings) { Text("去设置") }
+                }
+            }
+        }
+
+        Card {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("内核", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onStart, enabled = !engineRunning && installed) { Text("启动") }
+                    OutlinedButton(onClick = onStop, enabled = engineRunning) { Text("停止") }
+                    OutlinedButton(onClick = onRestart, enabled = engineRunning) { Text("重载配置") }
+                }
+                HorizontalDivider()
+                Text("DNS 接管", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "用系统 VPN 通道把设备上所有 53 端口查询导入本机 smartdns，其余流量直连，不改变访问速度。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onToggleVpn,
+                        colors = if (vpnRunning) {
+                            ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        } else {
+                            ButtonDefaults.buttonColors()
+                        }
+                    ) { Text(if (vpnRunning) "关闭 DNS 接管" else "开启 DNS 接管") }
+                }
+                HorizontalDivider()
+                OutlinedButton(onClick = onOpenWebUi, modifier = Modifier.fillMaxWidth()) {
+                    Text("打开 WebUI 控制台（与 OpenWrt 一致）")
+                }
+            }
+        }
+
+        Text(
+            "小提示：系统「私人 DNS」若设为「指定主机名」会绕过本接管，请改为「自动」或「关闭」。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ConfigTab() {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var loaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        text = runCatching { RuntimeInstaller.confFile(context).readText() }.getOrDefault("")
+        loaded = true
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            "conf/smartdns.conf · 语法与 OpenWrt 相同",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                message = ""
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+            enabled = loaded
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    val ok = runCatching {
+                        RuntimeInstaller.confFile(context).writeText(text)
+                        true
+                    }.getOrDefault(false)
+                    if (ok) {
+                        SmartDnsService.restart(context)
+                        message = "已保存，内核正在重载"
+                        AppState.log("用户保存了配置，触发重载")
+                    } else {
+                        message = "保存失败"
+                    }
+                },
+                enabled = loaded
+            ) { Text("保存并重载") }
+
+            OutlinedButton(
+                onClick = {
+                    val tpl = runCatching {
+                        context.assets.open("smartdns.conf").bufferedReader().use { it.readText() }
+                            .replace("@RUNTIME@", RuntimeInstaller.root(context).absolutePath)
+                    }.getOrDefault("")
+                    text = tpl
+                    message = "已载入默认配置（尚未保存）"
+                }
+            ) { Text("恢复默认") }
+        }
+        if (message.isNotBlank()) {
+            Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun LogTab(logs: List<String>) {
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(logs.size) {
+        if (logs.isNotEmpty()) listState.animateScrollToItem(logs.lastIndex)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("内核日志", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { AppState.clearLogs() }) { Text("清空") }
+        }
+        LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
+            items(logs) { line ->
+                Text(
+                    text = line,
+                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                    modifier = Modifier.padding(vertical = 1.dp)
+                )
+            }
+        }
+        Text(
+            "完整日志：files/runtime/log/smartdns.log",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SettingsTab(onOpenWebUi: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    val scope = rememberCoroutineScope()
+
+    var autoStart by remember { mutableStateOf(prefs.autoStart) }
+    var allowBypass by remember { mutableStateOf(prefs.allowBypass) }
+    var manifestUrl by remember { mutableStateOf(prefs.manifestUrl) }
+    var updateState by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var version by remember { mutableStateOf(RuntimeInstaller.version(context)) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("内核与更新", style = MaterialTheme.typography.titleMedium)
+        InfoRow("当前内核", version.ifBlank { "未安装" })
+        InfoRow("设备 ABI", io.smartdns.android.update.Updater.currentAbi())
+
+        OutlinedTextField(
+            value = manifestUrl,
+            onValueChange = {
+                manifestUrl = it
+                prefs.manifestUrl = it
+            },
+            label = { Text("内核更新源 manifest.json") },
+            modifier = Modifier.fillMaxWidth(),
+            textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+            singleLine = false,
+            maxLines = 3
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = {
+                    if (busy) return@Button
+                    busy = true
+                    scope.launch {
+                        updateState = "准备中…"
+                        val result = KernelInstaller.update(context, manifestUrl) { p -> updateState = p }
+                        updateState = result
+                        version = RuntimeInstaller.version(context)
+                        busy = false
+                    }
+                },
+                enabled = !busy
+            ) { Text(if (busy) "处理中…" else "检查并更新内核") }
+
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
+        if (updateState.isNotBlank()) {
+            Text(updateState, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+
+        HorizontalDivider()
+
+        Text("启动与接管", style = MaterialTheme.typography.titleMedium)
+        SwitchRow("开机自动启动内核", autoStart) {
+            autoStart = it
+            prefs.autoStart = it
+        }
+        SwitchRow("允许应用绕过 VPN", allowBypass) {
+            allowBypass = it
+            prefs.allowBypass = it
+        }
+
+        HorizontalDivider()
+        OutlinedButton(onClick = onOpenWebUi, modifier = Modifier.fillMaxWidth()) {
+            Text("打开 WebUI 控制台")
+        }
+
+        Text(
+            "更新原理：本机不编译 smartdns。CI 每天检查上游 pymumu/smartdns 的新 tag，" +
+                "用 NDK 交叉编译出 bin + lib + www 打包成 runtime.zip，App 只负责下载、校验、替换。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        HorizontalDivider()
+        Text("关于", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "本应用是 smartdns 的 Android 外壳：内核、Dashboard 前端均来自上游，遵循 GPLv3。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}

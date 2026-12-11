@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# 本地编译产出的内核 zip（CI 或本地脚本生成）
+app/src/main/assets/runtime.zip
+dist/
+out/.kotlin/

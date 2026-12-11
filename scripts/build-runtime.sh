@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+#
+# 交叉编译 pymumu/smartdns（内核 + Dashboard 插件 + 前端）到 Android，
+# 打包成 App 可直接安装的 runtime-<abi>.zip
+#
+#   用法: ANDROID_NDK_ROOT=... WEBUI_DIR=... scripts/build-runtime.sh <abi> [tag|latest] [outdir]
+#
+# 关键点（对上上游真实构建方式，不 fork 不打补丁）：
+#   * 内核用上游 Makefile，只通过 CC/AR + EXTRA_CFLAGS/EXTRA_LDFLAGS 注入 NDK 工具链和 OpenSSL；
+#   * Dashboard 后端 plugin/smartdns-ui 是 Rust cdylib，用 CARGO_BUILD_TARGET 交叉编译；
+#   * Dashboard 前端是 Next.js（output: export），CI 里先 npm build 出 out/，通过 WEBUI_DIR 传进来；
+#   * 产物放在 zip 根部（bin/ lib/ www/ conf/ VERSION），与 App 的 RuntimeInstaller 约定一致。
+#
+set -euo pipefail
+
+ABI="${1:?usage: build-runtime.sh <arm64-v8a|armeabi-v7a|x86_64> [tag|latest] [outdir]}"
+TAG_INPUT="${2:-latest}"
+OUT_DIR="${3:-dist}"
+
+: "${ANDROID_NDK_ROOT:?请设置 ANDROID_NDK_ROOT（NDK r26+）}"
+
+API="${ANDROID_API:-26}"
+OPENSSL_VERSION="${OPENSSL_VERSION:-3.3.2}"
+JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
+WEBUI_DIR="${WEBUI_DIR:-}"
+
+case "$ABI" in
+  arm64-v8a)   CLANG_TRIPLE=aarch64-linux-android ; RUST_TARGET=aarch64-linux-android  ; SSL_TARGET=android-arm64  ;;
+  armeabi-v7a) CLANG_TRIPLE=armv7a-linux-androideabi ; RUST_TARGET=armv7-linux-androideabi ; SSL_TARGET=android-arm ;;
+  x86_64)      CLANG_TRIPLE=x86_64-linux-android ; RUST_TARGET=x86_64-linux-android   ; SSL_TARGET=android-x86_64 ;;
+  *) echo "不支持的 ABI: $ABI" >&2; exit 2 ;;
+esac
+
+TC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+[ -d "$TC" ] || TC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64"
+[ -d "$TC" ] || { echo "找不到 NDK 工具链: $ANDROID_NDK_ROOT" >&2; exit 2; }
+
+CC="$TC/bin/${CLANG_TRIPLE}${API}-clang"
+AR="$TC/bin/llvm-ar"
+RANLIB="$TC/bin/llvm-ranlib"
+[ -x "$CC" ] || { echo "找不到编译器: $CC" >&2; exit 2; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+# ---------------- 上游 tag ----------------
+if [ "$TAG_INPUT" = "latest" ]; then
+  TAG="$(curl -fsSL https://api.github.com/repos/pymumu/smartdns/releases/latest \
+        | grep -m1 '"tag_name"' | cut -d'"' -f4)"
+else
+  TAG="$TAG_INPUT"
+fi
+[ -n "$TAG" ] || { echo "无法确定上游 tag" >&2; exit 3; }
+echo ">> smartdns=$TAG  abi=$ABI  api=$API  rust=$RUST_TARGET"
+
+# ---------------- OpenSSL ----------------
+echo ">> 编译 OpenSSL $OPENSSL_VERSION ($SSL_TARGET)"
+SSL_URL1="https://www.openssl.org/source/openssl-${OPENSSL_VERSION}.tar.gz"
+SSL_URL2="https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz"
+curl -fsSL "$SSL_URL1" -o "$WORK/openssl.tgz" 2>/dev/null || curl -fsSL "$SSL_URL2" -o "$WORK/openssl.tgz"
+
+mkdir -p "$WORK/ssl-src"
+tar -xzf "$WORK/openssl.tgz" -C "$WORK/ssl-src" --strip-components=1
+
+(
+  cd "$WORK/ssl-src"
+  ./Configure "$SSL_TARGET" -D__ANDROID_API__="$API" \
+      --prefix="$WORK/ssl" --openssldir="$WORK/ssl" \
+      no-tests no-apps no-docs no-legacy shared >/dev/null
+  make -j"$JOBS" build_libs >/dev/null
+  make install_sw >/dev/null
+)
+
+# ---------------- smartdns 源码 ----------------
+echo ">> 拉取 smartdns 源码"
+git clone --depth 1 --branch "$TAG" https://github.com/pymumu/smartdns.git "$WORK/smartdns" 2>/dev/null \
+  || git clone --depth 1 https://github.com/pymumu/smartdns.git "$WORK/smartdns"
+SRC="$WORK/smartdns"
+
+# ---------------- 内核 ----------------
+echo ">> 编译内核 src/smartdns"
+make -C "$SRC/src" -j"$JOBS" \
+  CC="$CC" AR="$AR" RANLIB="$RANLIB" \
+  NO_GIT_VER=1 \
+  EXTRA_CFLAGS="-I$WORK/ssl/include -O2" \
+  EXTRA_LDFLAGS="-L$WORK/ssl/lib"
+[ -f "$SRC/src/smartdns" ] || { echo "内核编译失败：缺少 src/smartdns" >&2; exit 4; }
+"$TC/bin/llvm-strip" "$SRC/src/smartdns" || true
+
+# ---------------- Dashboard 后端（Rust 插件） ----------------
+echo ">> 编译 Dashboard 插件 plugin/smartdns-ui"
+if [ -d "$SRC/plugin/smartdns-ui" ]; then
+  (
+    cd "$SRC/plugin/smartdns-ui"
+    CC="$CC" RUSTFLAGS="-C linker=$CC -C link-arg=-Wl,--allow-shlib-undefined" \
+    CARGO_BUILD_TARGET="$RUST_TARGET" \
+    CARGO_BUILD_ARGS="--release --target=$RUST_TARGET" \
+    PATH="$PATH:$HOME/.cargo/bin" \
+      make all
+  ) || echo "!! Dashboard 插件编译失败，App 仍可运行（只是没有 WebUI）" >&2
+else
+  echo "!! 上游源码里没有 plugin/smartdns-ui，跳过 Dashboard" >&2
+fi
+
+# ---------------- 收集产物 ----------------
+STAGE="$WORK/stage"
+mkdir -p "$STAGE"/bin "$STAGE"/lib "$STAGE"/www "$STAGE"/conf
+
+install -m 0755 "$SRC/src/smartdns" "$STAGE/bin/smartdns"
+
+# OpenSSL 动态库（解引用软链接）
+cp -aL "$WORK/ssl/lib/"libssl.so*  "$STAGE/lib/" 2>/dev/null || true
+cp -aL "$WORK/ssl/lib/"libcrypto.so* "$STAGE/lib/" 2>/dev/null || true
+
+# Dashboard 插件
+UI_SO="$(find "$SRC/plugin/smartdns-ui" -maxdepth 4 -type f -name 'smartdns_ui.so' 2>/dev/null | head -1)"
+if [ -z "$UI_SO" ]; then
+  UI_SO="$(find "$SRC/plugin/smartdns-ui" -maxdepth 6 -type f -name 'libsmartdns_ui.so' 2>/dev/null | head -1)"
+fi
+if [ -n "$UI_SO" ]; then
+  echo ">> 插件: $UI_SO"
+  "$TC/bin/llvm-strip" "$UI_SO" 2>/dev/null || true
+  install -m 0644 "$UI_SO" "$STAGE/lib/smartdns_ui.so"
+else
+  echo "!! 没找到 smartdns_ui.so" >&2
+fi
+
+# Dashboard 前端
+if [ -n "$WEBUI_DIR" ] && [ -d "$WEBUI_DIR" ]; then
+  cp -a "$WEBUI_DIR"/. "$STAGE/www/"
+  [ -f "$STAGE/www/index.html" ] || echo "!! 前端目录里没有 index.html" >&2
+else
+  echo "!! 未提供 WEBUI_DIR，Dashboard 无前端页面" >&2
+fi
+
+echo "$TAG" > "$STAGE/VERSION"
+cp "$(dirname "$0")/../app/src/main/assets/smartdns.conf" "$STAGE/conf/smartdns.conf.default"
+
+# ---------------- 打包 ----------------
+mkdir -p "$OUT_DIR"
+OUT_ZIP="$OUT_DIR/runtime-$ABI.zip"
+rm -f "$OUT_ZIP"
+( cd "$STAGE" && zip -qr -y "$OUT_ZIP" bin lib www conf VERSION )
+
+echo ">> 产物: $OUT_ZIP"
+ls -lh "$OUT_ZIP"
+( cd "$OUT_DIR" && (sha256sum "runtime-$ABI.zip" 2>/dev/null || shasum -a 256 "runtime-$ABI.zip") )
