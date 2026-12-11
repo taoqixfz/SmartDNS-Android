@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-ABI="${1:?usage: build-runtime.sh <arm64-v8a|armeabi-v7a|x86_64> [tag|latest] [outdir]}"
+ABI="${1:?usage: build-runtime.sh <arm64-v8a|x86_64|x86> [tag|latest] [outdir]}"
 TAG_INPUT="${2:-latest}"
 OUT_DIR="${3:-dist}"
 
@@ -28,6 +28,7 @@ case "$ABI" in
   arm64-v8a)   CLANG_TRIPLE=aarch64-linux-android ; RUST_TARGET=aarch64-linux-android  ; SSL_TARGET=android-arm64  ;;
   armeabi-v7a) CLANG_TRIPLE=armv7a-linux-androideabi ; RUST_TARGET=armv7-linux-androideabi ; SSL_TARGET=android-arm ;;
   x86_64)      CLANG_TRIPLE=x86_64-linux-android ; RUST_TARGET=x86_64-linux-android   ; SSL_TARGET=android-x86_64 ;;
+  x86)         CLANG_TRIPLE=i686-linux-android   ; RUST_TARGET=i686-linux-android   ; SSL_TARGET=android-x86 ;;
   *) echo "不支持的 ABI: $ABI" >&2; exit 2 ;;
 esac
 

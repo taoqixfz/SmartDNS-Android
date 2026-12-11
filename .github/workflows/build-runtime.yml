@@ -97,6 +97,8 @@ jobs:
             rust: aarch64-linux-android
           - abi: x86_64
             rust: x86_64-linux-android
+          - abi: x86
+            rust: i686-linux-android
     steps:
       - uses: actions/checkout@v4
 
@@ -191,9 +193,14 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
-          gh release delete "runtime-$TAG" --yes >/dev/null 2>&1 || true
-          gh release create "runtime-$TAG" \
-            dist/runtime-*.zip dist/manifest.json \
-            --title "SmartDNS runtime $TAG" \
-            --notes "由 CI 从 pymumu/smartdns@$TAG 交叉编译（NDK 27）。App 通过 manifest.json 自动升级内核，无需重装 APK。" \
-            --latest
+          # 保留 release 上已有的其它资产（比如 APK），只覆盖内核包与 manifest
+          if gh release view "runtime-$TAG" >/dev/null 2>&1; then
+            gh release upload "runtime-$TAG" dist/runtime-*.zip dist/manifest.json --clobber
+            gh release edit "runtime-$TAG" --latest
+          else
+            gh release create "runtime-$TAG" \
+              dist/runtime-*.zip dist/manifest.json \
+              --title "SmartDNS runtime $TAG" \
+              --notes "由 CI 从 pymumu/smartdns@$TAG 交叉编译（NDK 27）。App 通过 manifest.json 自动升级内核，无需重装 APK。" \
+              --latest
+          fi
