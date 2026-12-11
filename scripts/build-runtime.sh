@@ -100,11 +100,14 @@ echo ">> 编译 Dashboard 插件 plugin/smartdns-ui"
 if [ -d "$SRC/plugin/smartdns-ui" ]; then
   (
     cd "$SRC/plugin/smartdns-ui"
-    CC="$CC" AR="$AR" RANLIB="$RANLIB" RUSTFLAGS="-C linker=$CC -C link-arg=-Wl,--allow-shlib-undefined" \
-    CARGO_BUILD_TARGET="$RUST_TARGET" \
-    CARGO_BUILD_ARGS="--target=$RUST_TARGET" \
-    PATH="$PATH:$HOME/.cargo/bin" \
-      make all
+    export CC="$CC" AR="$AR" RANLIB="$RANLIB"
+    export CARGO_TARGET_DIR="$PWD/target"
+    # bindgen 要自己找 NDK 的 sysroot（libclang 不认 -print-sysroot 的结果）
+    export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$TC/sysroot --target=${CLANG_TRIPLE}${API}"
+    export RUSTFLAGS="-C linker=$CC -C link-arg=-Wl,--allow-shlib-undefined"
+    export PATH="$PATH:$HOME/.cargo/bin"
+    cargo build --release --target "$RUST_TARGET" --features build-release
+    cp "target/$RUST_TARGET/release/libsmartdns_ui.so" "target/smartdns_ui.so"
   ) || echo "!! Dashboard 插件编译失败，App 仍可运行（只是没有 WebUI）" >&2
 else
   echo "!! 上游源码里没有 plugin/smartdns-ui，跳过 Dashboard" >&2

@@ -61,32 +61,31 @@ files/runtime/
 
 ## 快速开始
 
-**1. 打开工程**
+**直接装（推荐）**
+
+打开 https://github.com/taoqixfz/smartdns-android/releases ，最新 release 里有两个东西：
+
+- `SmartDNS-Android-arm64-v8a.apk`：已经内置内核和 Dashboard，装上即可用；
+- `runtime-*.zip` + `manifest.json`：内核包，App 里的「更新内核」按清单自动拉取。
+
+装完：首页「启动」→「开启 DNS 接管」→「WebUI 控制台」。首次登录 `admin / password`，**第一件事改密码**。
+
+**自己编译**
 
 ```bash
 # 需要 JDK 17、Android SDK 35、NDK 27（仅编内核时需要）
-gradle wrapper --gradle-version 8.9   # 仓库未附 wrapper jar
+gradle wrapper --gradle-version 8.9
+gradle assembleDebug
 ```
 
-用 Android Studio 打开根目录即可，`assembleDebug` 能直接出包（此时还没有内核）。
-
-**2. 拿到内核包**（二选一）
-
-- CI：把仓库推上 GitHub，手动跑一次 `build-runtime`（或等每天 03:17 的定时任务），会发布 `runtime-<tag>` release 和 `manifest.json`。
-- 本地：
+内核也可以本地编（和 CI 同一支脚本）：
 
 ```bash
 export ANDROID_NDK_ROOT=$HOME/Android/Sdk/ndk/27.2.12479018
-bash scripts/build-runtime.sh arm64-v8a latest dist
+bash scripts/build-runtime.sh arm64-v8a latest dist   # 需要先准备好前端目录，见下
 ```
 
-**3. 让 App 装上内核**
-
-- 走网络：设置页填 manifest 地址，点「检查并更新内核」。固定地址形如
-  `https://github.com/<owner>/<repo>/releases/latest/download/manifest.json`
-- 走内置：把 `runtime-arm64-v8a.zip` 放到 `app/src/main/assets/runtime.zip` 再打包（`build-apk` workflow 就是这么干的）。
-
-然后首页「启动」→「开启 DNS 接管」→「打开 WebUI 控制台」。Dashboard 首次登录 `admin / password`，**进去第一件事改密码**。
+`WEBUI_DIR=<smartdns-webui 的 out 目录>` 指向 `npm ci && npx next build` 的产物，脚本会打进 `www/`。
 
 ## 上游跟随机制
 
@@ -137,8 +136,9 @@ scripts/build-runtime.sh       单 ABI 交叉编译 + 打包（CI 与本地共�
 
 ## 已知限制（请先读这段）
 
-- **未在真机验证**。代码按 Android 平台行为写成，但交叉编译产物、插件加载路径、各 ROM 的后台限制都需要实机跑一遍，清单见 `docs/VERIFY.md`。
-- **插件路径**：配置里是 `plugin smartdns_ui.so`，靠 `LD_LIBRARY_PATH=runtime/lib` 让 `dlopen` 找到。若某些版本改为从固定目录找插件，改成绝对路径即可（`plugin /data/.../lib/smartdns_ui.so`）。
+- **真机尚未验证**。内核已由 CI 用 NDK 27 交叉编译成功（smartdns + OpenSSL + Rust 插件 + Next.js 前端全部打进 runtime 包），但 App 还没在任何安卓设备上启动过；检查清单见 `docs/VERIFY.md`。
+- **minSdk 28**：内核依赖 bionic 自 API 28 才提供的 `glob()`，所以 `app/build.gradle.kts` 的 `minSdk` 与编译 API 都是 28（Android 9+）。
+- **插件路径**：配置里写的是绝对路径 `plugin @RUNTIME@/lib/smartdns_ui.so`，不依赖 `LD_LIBRARY_PATH` 的搜索顺序。
 - **TCP 53 不转发**：只处理 UDP。响应被截断时客户端会退到 TCP，此时会失败——smartdns 默认返回完整答复，实际很少触发，`TunProxy` 里已做一次性告警。
 - **私人 DNS**：系统设置里指定了 DoT 主机名时，DoT 走 853 端口，不经过本接管，需要在系统设置里改为「自动/关闭」。
 - **应用自带 DoH**：浏览器、部分 App 内置 DoH 会绕过系统 DNS，这是 DNS 层方案的共性限制（DITING 的简洁模式同理），要彻底接管只能做全隧道。
