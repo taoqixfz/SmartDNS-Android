@@ -29,8 +29,13 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
-            isMinifyEnabled = false
+            // 发布包走 R8 + 资源压缩：debug 包里带着 Compose 的 ui-tooling/Layout Inspector，
+            // 光那套开发工具就占十几 MB，正式包不需要。
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // 用 debug 签名，方便直接安装测试；正式上架再换成自己的 keystore
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -52,6 +57,12 @@ android {
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
         }
+    }
+
+    lint {
+        // targetSdk 必须停留在 28（Android 10+ 会禁止执行应用数据目录里的二进制），
+        // 这不是疏忽，关掉这一条 Fatal 检查即可，其余检查照旧。
+        disable += setOf("ExpiredTargetSdkVersion")
     }
 }
 

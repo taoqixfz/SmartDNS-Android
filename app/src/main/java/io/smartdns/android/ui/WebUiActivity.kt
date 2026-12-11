@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Bundle
 import android.view.ViewGroup
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -60,11 +62,13 @@ class WebUiActivity : ComponentActivity() {
                 val engineRunning by AppState.engineRunning.collectAsState()
                 var loadError by remember { mutableStateOf<String?>(null) }
                 // 控制台地址取自 conf/smartdns.conf 的 smartdns-ui.ip
-                val consoleUrl = remember { RuntimeConfigReader.read(this@WebUiActivity).uiUrl }
+                val cfg = remember { RuntimeConfigReader.read(this@WebUiActivity) }
+                // 标题栏显示配置里写的那一行（原样），实际打开用映射过回环的地址
+                val consoleUrl = cfg.uiUrl
 
                 Column(Modifier.fillMaxSize()) {
                     Toolbar(
-                        subtitle = consoleUrl.removeSuffix("/"),
+                        subtitle = cfg.uiDisplay,
                         onReload = { webView?.reload() },
                         onOpenBrowser = {
                             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(consoleUrl))) }
@@ -116,6 +120,22 @@ class WebUiActivity : ComponentActivity() {
                                 webViewClient = object : WebViewClient() {
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         loadError = null
+                                    }
+
+                                    /**
+                                     * smartdns-ui.ip 填 https:// 时，证书由内核自动生成
+                                     * （CN=SmartDNS Root 的自签证书链），浏览器默认会拦。
+                                     * 这里只对**本机回环**放行，其它站点仍然报错。
+                                     */
+                                    override fun onReceivedSslError(
+                                        view: WebView?,
+                                        handler: SslErrorHandler?,
+                                        error: SslError?
+                                    ) {
+                                        val host = runCatching { Uri.parse(error?.url).host }.getOrNull()
+                                        val loopback = host == "127.0.0.1" || host == "::1" ||
+                                            host == "[::1]" || host == "localhost"
+                                        if (loopback) handler?.proceed() else handler?.cancel()
                                     }
 
                                     override fun onReceivedError(

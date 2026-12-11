@@ -123,6 +123,74 @@ object RuntimeInstaller {
         }
     }
 
+    /**
+     * TLS 相关入口（`smartdns-ui.ip https://...`、`bind-tls`、`bind-https`）需要证书。
+     *
+     * 上游默认的证书文件名是**相对路径**（smartdns-cert.pem 之类），由 conf 目录拼出来；
+     * 在 Android 上这条相对路径拼出来会写失败（日志 `create key/cert file failed. Not a directory`
+     * → `http server error: get cert error` → 内核直接退出），
+     * 表现就是「配置里写 https 打不开，只能 http」。
+     *
+     * 这里只做一件事：用户没指定证书路径时，把三条路径补成 runtime/conf 下的绝对路径，
+     * 并打开 bind-cert-generate，让内核自己签发一张 CN=SmartDNS Root 的证书链。
+     * 用户自己写了 bind-cert-* 就完全不动。
+     */
+    fun ensureTlsCertConfig(ctx: Context) {
+        runCatching {
+            val conf = confFile(ctx)
+            if (!conf.isFile) return
+            val text = conf.readText()
+            val lines = text.lineSequence().map { it.substringBefore('#').trim() }.toList()
+            val needsCert = lines.any {
+                it.startsWith("smartdns-ui.ip https://") ||
+                    it == "bind-tls" || it.startsWith("bind-tls ") ||
+                    it == "bind-https" || it.startsWith("bind-https ")
+            }
+            if (!needsCert) return
+            if (lines.any { it.startsWith("bind-cert-file") }) return
+
+            val dir = confDir(ctx)
+            val sb = StringBuilder()
+            sb.append("\n# 由 App 自动补充：Android 上证书相对路径写不进去，改成绝对路径并让内核自签\n")
+            if (lines.none { it.startsWith("bind-cert-file ") }) {
+                sb.append("bind-cert-file ${File(dir, "smartdns-cert.pem").absolutePath}\n")
+            }
+            if (lines.none { it.startsWith("bind-cert-key-file ") }) {
+                sb.append("bind-cert-key-file ${File(dir, "smartdns-key.pem").absolutePath}\n")
+            }
+            if (lines.none { it.startsWith("bind-cert-root-key-file ") }) {
+                sb.append("bind-cert-root-key-file ${File(dir, "smartdns-root-key.pem").absolutePath}\n")
+            }
+            if (lines.none { it.startsWith("bind-cert-generate") }) {
+                sb.append("bind-cert-generate yes\n")
+            }
+            conf.appendText(sb.toString())
+            AppState.log("配置补全：TLS 证书路径 → ${File(dir, "smartdns-cert.pem").absolutePath}")
+        }
+    }
+
+    /**
+     * 缓存文件同样被 `create_dir_with_perm(dns_conf_get_cache_dir())` 影响：
+     * cache-file 还不存在时会被建成同名目录，之后写缓存报 `Is a directory`，
+     * 持久化缓存因此失效。预先建好空文件即可。
+     */
+    fun ensureCacheFile(ctx: Context) {
+        runCatching {
+            ensureDirs(ctx)
+            touchAsFile(File(dataDir(ctx), "smartdns.cache"))
+            val conf = confFile(ctx)
+            if (conf.isFile) {
+                conf.readLines().forEach { raw ->
+                    val line = raw.substringBefore('#').trim()
+                    if (line.startsWith("cache-file ")) {
+                        val p = line.removePrefix("cache-file ").trim()
+                        if (p.isNotEmpty()) touchAsFile(File(p))
+                    }
+                }
+            }
+        }
+    }
+
     /** 首次启动写入默认配置；已存在则不动（升级不覆盖用户配置）。 */
     fun ensureDefaultConfig(ctx: Context) {
         val target = confFile(ctx)

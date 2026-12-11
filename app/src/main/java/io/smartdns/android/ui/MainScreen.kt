@@ -206,8 +206,8 @@ private fun HomeTab(
                 InfoRow("内核版本", version.ifBlank { "未安装" })
                 InfoRow("内核进程", if (engineRunning) "运行中" else "已停止")
                 InfoRow("DNS 接管", if (vpnRunning) "已接管（仅 DNS）" else "未接管")
-                InfoRow("监听地址", cfg.bindText)
-                InfoRow("控制台", cfg.uiText)
+                InfoRow("监听地址", cfg.bindDisplay)
+                InfoRow("控制台", cfg.uiDisplay)
             }
         }
 

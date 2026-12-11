@@ -111,6 +111,8 @@ class SmartDnsService : Service() {
         RuntimeInstaller.migrateLegacyPort(this)
         RuntimeInstaller.ensureLogFile(this)
         RuntimeInstaller.ensureCaFile(this)
+        RuntimeInstaller.ensureCacheFile(this)
+        RuntimeInstaller.ensureTlsCertConfig(this)
         RuntimeInstaller.ensureDefaultConfig(this)
 
         if (!RuntimeInstaller.isInstalled(this)) {
@@ -133,6 +135,8 @@ class SmartDnsService : Service() {
                 RuntimeInstaller.migrateLegacyPort(this)
                 RuntimeInstaller.ensureLogFile(this)
                 RuntimeInstaller.ensureCaFile(this)
+        RuntimeInstaller.ensureCacheFile(this)
+        RuntimeInstaller.ensureTlsCertConfig(this)
             }
             val p = launchProcess()
             if (p == null) {

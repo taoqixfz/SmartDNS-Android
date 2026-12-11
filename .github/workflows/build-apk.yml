@@ -41,13 +41,13 @@ jobs:
           cp "/tmp/rt/runtime-${ABI}.zip" app/src/main/assets/runtime.zip
           ls -lh app/src/main/assets/runtime.zip
 
-      - name: 编译 Debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: 编译 Release APK（R8 + 资源压缩）
+        run: gradle --no-daemon assembleRelease
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SmartDNS-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: SmartDNS-release-apk
+          path: app/build/outputs/apk/release/*.apk
 
       # 把 APK 挂到当前最新的 runtime release 上，手机浏览器点开就能装，
       # 同时不影响 releases/latest/download/manifest.json 这个固定地址。
@@ -59,6 +59,6 @@ jobs:
           set -euo pipefail
           TAG="$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
           test -n "$TAG"
-          cp app/build/outputs/apk/debug/app-debug.apk "SmartDNS-Android-${ABI}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "SmartDNS-Android-${ABI}.apk"
           gh release upload "$TAG" "SmartDNS-Android-${ABI}.apk" --clobber
           echo "已上传到 https://github.com/${{ github.repository }}/releases/tag/$TAG"

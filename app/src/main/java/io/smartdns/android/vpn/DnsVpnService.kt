@@ -129,7 +129,7 @@ class DnsVpnService : VpnService() {
         proxy = TunProxy(fd, { currentUpstreamPort() }) { msg -> AppState.log(msg) }.also { it.start() }
         AppState.vpnRunning.value = true
         val cfg = RuntimeConfigReader.read(this)
-        AppState.log("DNS 接管已开启：$DNS_V4 → ${cfg.bindHost}:${cfg.bindPort}")
+        AppState.log("DNS 接管已开启：$DNS_V4 → ${cfg.bindDisplay}")
         runCatching {
             getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notification("DNS 接管中"))
         }
