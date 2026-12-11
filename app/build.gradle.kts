@@ -11,7 +11,10 @@ android {
     defaultConfig {
         applicationId = "io.smartdns.android"
         minSdk = 28
-        targetSdk = 35
+        // 必须是 28：Android 10 起，targetSdk>=29 的应用被 SELinux 禁止执行自己数据目录里的文件
+        // （W^X 策略，avc denied execute_no_trans on app_data_file）。而本应用的内核二进制是运行时
+        // 解包到 files/runtime/bin 的，必须保留可执行权限。targetSdk 28 仍然可以正常安装到 Android 14+。
+        targetSdk = 28
         versionCode = 1
         versionName = "1.0.0"
 

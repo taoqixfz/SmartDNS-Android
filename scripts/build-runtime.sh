@@ -97,6 +97,22 @@ if grep -q 'serve_term(websocket)' "$SRC/plugin/smartdns-ui/src/http_server_api.
   fi
 fi
 
+# 安卓 app 的 seccomp 白名单里没有 setuid/setgid/capset，被调用时内核直接 SIGSYS 杀掉进程。
+# smartdns 启动流程里无条件调用 drop_root_privilege()，在手机上必挂（日志：
+# Fatal signal 31 (SIGSYS), SYS_SECCOMP, syscall 106 = setgid）。
+# 我们以普通 uid 运行，本来就没有 root 可降，编译期把这一次调用去掉。
+if grep -q '^[[:space:]]*drop_root_privilege();' "$SRC/src/smartdns.c" 2>/dev/null; then
+  before="$(cksum "$SRC/src/smartdns.c")"
+  perl -0pi -e 's/^([ \t]*)drop_root_privilege\(\);/$1#ifndef __ANDROID__\n$1drop_root_privilege();\n$1#endif/m' \
+    "$SRC/src/smartdns.c"
+  after="$(cksum "$SRC/src/smartdns.c")"
+  if [ "$before" = "$after" ]; then
+    echo "!! drop_root_privilege 补丁未生效（上游结构可能已变），Android 上会被 SIGSYS 杀掉" >&2
+  else
+    echo ">> 已在编译期跳过 Android 上的 drop_root_privilege（setuid/setgid 被 seccomp 禁止）"
+  fi
+fi
+
 # ---------------- 内核 ----------------
 echo ">> 编译内核 src/smartdns"
 COMPAT="$(cd "$(dirname "$0")" && pwd)/android-compat.h"
