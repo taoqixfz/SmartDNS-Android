@@ -84,11 +84,14 @@ SRC="$WORK/smartdns"
 # ---------------- 内核 ----------------
 echo ">> 编译内核 src/smartdns"
 COMPAT="$(cd "$(dirname "$0")" && pwd)/android-compat.h"
+# bionic 没有独立的 libpthread，pthread 符号在 libc 里；用链接脚本补一个空壳给 -lpthread
+mkdir -p "$WORK/stub"
+printf 'INPUT(-lc)\n' > "$WORK/stub/libpthread.so"
 make -C "$SRC/src" -j"$JOBS" \
   CC="$CC" AR="$AR" RANLIB="$RANLIB" \
   NO_GIT_VER=1 \
   EXTRA_CFLAGS="-I$WORK/ssl/include -O2 -include $COMPAT" \
-  EXTRA_LDFLAGS="-L$WORK/ssl/lib"
+  EXTRA_LDFLAGS="-L$WORK/ssl/lib -L$WORK/stub"
 [ -f "$SRC/src/smartdns" ] || { echo "内核编译失败：缺少 src/smartdns" >&2; exit 4; }
 "$TC/bin/llvm-strip" "$SRC/src/smartdns" || true
 
