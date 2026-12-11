@@ -83,10 +83,11 @@ SRC="$WORK/smartdns"
 
 # ---------------- 内核 ----------------
 echo ">> 编译内核 src/smartdns"
+COMPAT="$(cd "$(dirname "$0")" && pwd)/android-compat.h"
 make -C "$SRC/src" -j"$JOBS" \
   CC="$CC" AR="$AR" RANLIB="$RANLIB" \
   NO_GIT_VER=1 \
-  EXTRA_CFLAGS="-I$WORK/ssl/include -O2" \
+  EXTRA_CFLAGS="-I$WORK/ssl/include -O2 -include $COMPAT" \
   EXTRA_LDFLAGS="-L$WORK/ssl/lib"
 [ -f "$SRC/src/smartdns" ] || { echo "内核编译失败：缺少 src/smartdns" >&2; exit 4; }
 "$TC/bin/llvm-strip" "$SRC/src/smartdns" || true
