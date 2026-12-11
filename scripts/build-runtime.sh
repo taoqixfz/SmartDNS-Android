@@ -64,7 +64,9 @@ tar -xzf "$WORK/openssl.tgz" -C "$WORK/ssl-src" --strip-components=1
 
 (
   cd "$WORK/ssl-src"
+  # 显式传入 CC/AR，避免 OpenSSL 的 android target 去找已经不存在的 *-gcc
   ./Configure "$SSL_TARGET" -D__ANDROID_API__="$API" \
+      CC="$CC" AR="$AR" RANLIB="$RANLIB" \
       --prefix="$WORK/ssl" --openssldir="$WORK/ssl" \
       no-tests no-apps no-docs no-legacy shared >/dev/null
   make -j"$JOBS" build_libs >/dev/null
