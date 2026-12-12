@@ -116,16 +116,22 @@ class SmartDnsService : Service() {
         RuntimeInstaller.ensureAdList(this)
         RuntimeInstaller.ensureDefaultConfig(this)
 
-        if (!RuntimeInstaller.isInstalled(this)) {
-            AppState.log("内核未安装：请在「设置」里下载内核包，或使用内置内核的版本")
-            AppState.engineRunning.value = false
-            updateNotification("内核未安装")
-            stopSelf()
-            return
-        }
-
         AppState.runtimeVersion.value = RuntimeInstaller.version(this)
-        job = scope.launch { supervise() }
+        job = scope.launch {
+            // 启动前先验一遍内核文件（是否 ELF、架构是否对、lib 是否齐）。
+            // 老版本残留的 shell 启动脚本会让 exec 报 "syntax error: unexpected '('"，
+            // 这里直接判定为损坏并用内置包重装（conf/data 保留）。
+            RuntimeInstaller.repairIfNeeded(this@SmartDnsService)
+            if (!RuntimeInstaller.isInstalled(this@SmartDnsService)) {
+                AppState.log("内核未安装：请到「设置」里下载内核包，或使用带内置内核的版本")
+                AppState.engineRunning.value = false
+                updateNotification("内核未安装")
+                runCatching { stopSelf() }
+                return@launch
+            }
+            AppState.runtimeVersion.value = RuntimeInstaller.version(this@SmartDnsService)
+            supervise()
+        }
     }
 
     private suspend fun supervise() {

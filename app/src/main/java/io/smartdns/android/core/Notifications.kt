@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.core.app.NotificationCompat
 import io.smartdns.android.R
 
@@ -11,6 +13,18 @@ object Notifications {
 
     const val CHANNEL_ENGINE = "smartdns-engine"
     const val CHANNEL_VPN = "smartdns-vpn"
+
+    /** 桌面图标缓存：通知的大图标直接用它，保证「通知栏图标 = 桌面图标」 */
+    private var appIcon: Bitmap? = null
+
+    private fun appIcon(ctx: Context): Bitmap? {
+        appIcon?.let { return it }
+        val bmp = runCatching {
+            BitmapFactory.decodeResource(ctx.resources, R.mipmap.ic_launcher)
+        }.getOrNull()
+        appIcon = bmp
+        return bmp
+    }
 
     fun ensureChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
@@ -36,13 +50,18 @@ object Notifications {
         actions: List<Pair<String, android.app.PendingIntent>> = emptyList()
     ): Notification {
         val builder = NotificationCompat.Builder(ctx, channel)
-            .setSmallIcon(R.drawable.ic_tile)
+            // 状态栏光靠一条 24dp 的剪影，形状信息几乎丢光，所以：
+            // 小图标用与桌面同构的地球剪影，大图标明确塞入桌面图标位图。
+            // 部分 ROM（HyperOS/MIUI）会缓存首次安装时的应用图标，
+            // 只靠 setSmallIcon 会出现「通知栏一个图标、桌面另一个图标」，加大图标可绕过缓存。
+            .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+        appIcon(ctx)?.let { builder.setLargeIcon(it) }
         actions.forEach { (label, pi) -> builder.addAction(0, label, pi) }
         return builder.build()
     }

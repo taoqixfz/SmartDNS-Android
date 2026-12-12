@@ -40,6 +40,89 @@ object RuntimeInstaller {
 
     fun isInstalled(ctx: Context): Boolean = bin(ctx).isFile
 
+    /**
+     * 运行目录的「结构版本」。换了内核的安装方式 / 目录布局就 +1，
+     * 老用户升级 App 后会被判定为需要重装内置内核，避免残留旧文件。
+     */
+    private const val RUNTIME_SCHEMA = 2
+    private const val SCHEMA_KEY = "runtime_schema"
+
+    /** 期望的 ELF e_machine（AArch64=0xB7，x86_64=0x3E，ARM=0x28，x86=0x03） */
+    private fun expectedMachine(): Int {
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+        return when {
+            abi.startsWith("arm64") -> 0xB7
+            abi.startsWith("x86_64") -> 0x3E
+            abi.startsWith("armeabi") -> 0x28
+            abi.startsWith("x86") -> 0x03
+            else -> 0
+        }
+    }
+
+    /**
+     * 校验运行目录能不能真的跑起来，返回 null 表示正常，否则返回人话原因。
+     *
+     * 背景：老版本（或早期测试包）留下的 `bin/smartdns` 可能是个 shell 启动脚本，
+     * 甚至是被写坏的文本文件；直接 exec 它，报的是一句莫名其妙的
+     * `smartdns[3]: syntax error: unexpected '('`，用户完全看不出是内核文件坏了。
+     * 这里在启动前把这类文件认出来。
+     */
+    fun verify(ctx: Context): String? {
+        val b = bin(ctx)
+        if (!b.isFile) return "缺少 bin/smartdns"
+        if (b.length() < 100_000L) return "bin/smartdns 大小异常（${b.length()} 字节）"
+        if (!b.canExecute()) return "bin/smartdns 没有执行权限"
+        val head = ByteArray(20)
+        val n = runCatching { b.inputStream().use { it.read(head) } }.getOrDefault(0)
+        if (n < 20) return "bin/smartdns 读取失败"
+        val isElf = head[0] == 0x7F.toByte() && head[1] == 'E'.code.toByte() &&
+            head[2] == 'L'.code.toByte() && head[3] == 'F'.code.toByte()
+        if (!isElf) return "bin/smartdns 不是 ELF 可执行文件（是旧版本残留的启动脚本或被写坏了）"
+        val machine = (head[18].toInt() and 0xFF) or ((head[19].toInt() and 0xFF) shl 8)
+        val want = expectedMachine()
+        if (want != 0 && machine != want) {
+            return "bin/smartdns 架构不匹配（文件 0x%02x，设备 0x%02x）".format(machine, want)
+        }
+        if (!File(libDir(ctx), "libssl.so").isFile) return "缺少 lib/libssl.so"
+        if (!File(libDir(ctx), "libcrypto.so").isFile) return "缺少 lib/libcrypto.so"
+        return null
+    }
+
+    /**
+     * 内核文件坏了就用内置包重装（conf 与 data 原样保留）。
+     * 返回 true 表示这次做过修复。
+     */
+    fun repairIfNeeded(ctx: Context): Boolean {
+        val sp = ctx.getSharedPreferences("smartdns_prefs", Context.MODE_PRIVATE)
+        val schema = sp.getInt(SCHEMA_KEY, 0)
+        // 全新安装（目录都没有、也从未记录过结构版本）走正常安装流程，不算异常
+        if (!isInstalled(ctx) && schema == 0) return false
+        val problem = verify(ctx)
+        if (problem == null && schema >= RUNTIME_SCHEMA) return false
+
+        if (problem != null) {
+            AppState.log("内核文件异常：$problem → 用内置内核包重装（配置保留）")
+        } else {
+            AppState.log("内核目录结构需要升级 → 用内置内核包重装（配置保留）")
+        }
+
+        // 不预先删旧目录：installZip 解到 staging、校验通过后才替换，
+        // 包不对（比如 ABI 不匹配）时旧内核原样保留，不会越修越坏。
+        val ok = installBundledAsset(ctx, force = true)
+        if (!ok) {
+            AppState.log("内置内核包安装失败，请到「设置」里检查内核更新源")
+            return true
+        }
+        sp.edit().putInt(SCHEMA_KEY, RUNTIME_SCHEMA).apply()
+        val still = verify(ctx)
+        if (still != null) {
+            AppState.log("重装后仍然异常：$still")
+        } else {
+            AppState.log("内核已重装：${version(ctx).ifBlank { "未知版本" }}")
+        }
+        return true
+    }
+
     fun version(ctx: Context): String {
         val f = File(root(ctx), "VERSION")
         return if (f.isFile) f.readText().trim() else ""
@@ -242,8 +325,8 @@ object RuntimeInstaller {
      * 把打包进 APK assets 的 runtime.zip 安装到私有目录。
      * 只在「尚未安装内核」时执行，避免覆盖用户已经更新过的版本。
      */
-    fun installBundledAsset(ctx: Context): Boolean {
-        if (isInstalled(ctx)) return false
+    fun installBundledAsset(ctx: Context, force: Boolean = false): Boolean {
+        if (!force && isInstalled(ctx)) return false
         val tmp = File(ctx.cacheDir, "bundled-runtime.zip")
         return try {
             ctx.assets.open(ASSET_BUNDLE).use { input ->
@@ -305,6 +388,24 @@ object RuntimeInstaller {
             return false
         }
 
+        // 换内核包之前先看架构：包里是 x86_64、手机是 arm64 的话，
+        // 装上去只会得到一个「执行不了的内核」，宁可保持现状。
+        val machine = elfMachine(File(base, "bin/smartdns"))
+        val want = expectedMachine()
+        if (machine == 0) {
+            AppState.log("内核包里的 bin/smartdns 不是有效的 ELF 文件，已取消安装")
+            staging.deleteRecursively()
+            return false
+        }
+        if (want != 0 && machine != want) {
+            AppState.log(
+                "内核包架构不匹配（包内 0x%02x，设备 0x%02x），已取消安装；请用对应 ABI 的内核包"
+                    .format(machine, want)
+            )
+            staging.deleteRecursively()
+            return false
+        }
+
         val userConf = confFile(ctx).takeIf { it.isFile }?.readText()
 
         var movedOld = false
@@ -355,6 +456,17 @@ object RuntimeInstaller {
             if (!ok) return false
         }
         return true
+    }
+
+    /** 读 ELF 头里的 e_machine；不是 ELF 返回 0 */
+    private fun elfMachine(file: File): Int {
+        val head = ByteArray(20)
+        val n = runCatching { file.inputStream().use { it.read(head) } }.getOrDefault(0)
+        if (n < 20) return 0
+        val isElf = head[0] == 0x7F.toByte() && head[1] == 'E'.code.toByte() &&
+            head[2] == 'L'.code.toByte() && head[3] == 'F'.code.toByte()
+        if (!isElf) return 0
+        return (head[18].toInt() and 0xFF) or ((head[19].toInt() and 0xFF) shl 8)
     }
 
     private fun makeExecutable(file: File) {
