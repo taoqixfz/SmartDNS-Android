@@ -13,14 +13,14 @@ import java.util.concurrent.Executors
 /**
  * 极简 DNS 转发器：从 tun 读出 DNS 查询，交给本机 smartdns，再把答复封回 tun。
  *
- * 只处理 UDP 53。做了这些事：
+ * UDP 53：
  * - IPv4 / IPv6 头解析（不支持扩展头，遇到直接丢弃）；
  * - 交换源/目的地址与端口，重算 IPv4 头校验和、UDP 校验和（IPv6 必须）；
  * - 每个查询用独立 socket、3 秒超时，失败就静默丢弃，让客户端自己重试；
  * - 写 tun 时加锁，避免多线程交错写坏包。
  *
- * 不处理 TCP 53（部分递归解析器在响应被截断时才用），目前直接丢弃：
- * 绝大多数场景下 smartdns 会返回完整答复，客户端不会退到 TCP。
+ * TCP 53：交给 [TcpDnsRelay] 做真正的连接中继（IPv4 + IPv6），
+ * 这样 dig +tcp、响应被截断后的 TCP 回退都能用，不再直接丢弃。
  */
 class TunProxy(
     tun: ParcelFileDescriptor,
@@ -36,8 +36,7 @@ class TunProxy(
         Thread(r, "smartdns-dns-fwd").apply { isDaemon = true }
     }
 
-    @Volatile
-    private var tcpWarned = false
+    private val tcpRelay = TcpDnsRelay({ write(it) }, upstreamPort, log)
 
     override fun run() {
         val buffer = ByteArray(65535)
@@ -53,6 +52,7 @@ class TunProxy(
         } catch (e: IOException) {
             if (!Thread.currentThread().isInterrupted) log("TUN 读取结束：${e.message}")
         } finally {
+            tcpRelay.closeAll()
             pool.shutdownNow()
             runCatching { input.close() }
             runCatching { output.close() }
@@ -75,13 +75,11 @@ class TunProxy(
         if (headerLen < 20 || p.size < headerLen + 8) return
 
         val protocol = p[9].toInt() and 0xff
-        if (protocol != 17) {
-            if (protocol == 6 && !tcpWarned) {
-                tcpWarned = true
-                log("检测到 TCP DNS 查询，当前不转发 TCP，已丢弃")
-            }
+        if (protocol == 6) {
+            try { tcpRelay.accept(p, headerLen, false) } catch (e: Throwable) { log("TCP 中继异常：${e::class.simpleName} ${e.message}") }
             return
         }
+        if (protocol != 17) return
 
         val udpOff = headerLen
         val srcPort = readU16(p, udpOff)
@@ -129,7 +127,12 @@ class TunProxy(
 
     private fun handleV6(p: ByteArray) {
         if (p.size < 48) return
-        if ((p[6].toInt() and 0xff) != 17) return    // 只处理紧随 IPv6 头的 UDP
+        val nextHeader = p[6].toInt() and 0xff
+        if (nextHeader == 6) {
+            try { tcpRelay.accept(p, 40, true) } catch (e: Throwable) { log("TCP 中继异常(v6)：${e::class.simpleName} ${e.message}") }
+            return
+        }
+        if (nextHeader != 17) return    // 只处理紧随 IPv6 头的 UDP
 
         val payloadLen = readU16(p, 4)
         if (payloadLen < 8 || p.size < 40 + payloadLen) return

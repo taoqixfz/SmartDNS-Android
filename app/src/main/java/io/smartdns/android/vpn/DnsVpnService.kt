@@ -97,9 +97,18 @@ class DnsVpnService : VpnService() {
             .addDnsServer(DNS_V6)
             .addRoute(DNS_V6, 128)
 
-        // 把物理网络正在使用的 DNS 服务器地址也纳入路由，接管硬编码解析
+        // 把物理网络正在使用的 DNS 服务器地址也纳入路由，接管硬编码解析。
+        // 但内网地址（典型是家里的路由器）必须排除：一旦把路由器地址劫持进隧道，
+        // 手机自己访问路由器、NAS、打印机这些内网服务就会断，
+        // 路由器把查询转发给手机时，回包也可能被塞进隧道丢掉。
         systemDnsServers().forEach { addr ->
             val host = addr.hostAddress ?: return@forEach
+            if (addr.isSiteLocalAddress || addr.isLoopbackAddress ||
+                addr.isLinkLocalAddress || addr.isAnyLocalAddress || addr.isMulticastAddress
+            ) {
+                AppState.log("跳过内网 DNS 地址 $host（不劫持局域网流量）")
+                return@forEach
+            }
             runCatching {
                 if (addr is Inet4Address) builder.addRoute(host, 32) else builder.addRoute(host, 128)
             }
