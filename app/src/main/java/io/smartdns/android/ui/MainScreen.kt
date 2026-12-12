@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.smartdns.android.core.AdListUpdater
 import io.smartdns.android.core.AppState
 import io.smartdns.android.core.Prefs
 import io.smartdns.android.core.RuntimeConfig
@@ -60,7 +61,9 @@ import io.smartdns.android.core.RuntimeInstaller
 import io.smartdns.android.core.SmartDnsService
 import io.smartdns.android.update.KernelInstaller
 import io.smartdns.android.vpn.DnsVpnService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -394,6 +397,10 @@ private fun SettingsTab(onOpenWebUi: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var version by remember { mutableStateOf(RuntimeInstaller.version(context)) }
 
+    var adUrls by remember { mutableStateOf(prefs.adUrls) }
+    var adState by remember { mutableStateOf("") }
+    var adBusy by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -439,6 +446,78 @@ private fun SettingsTab(onOpenWebUi: () -> Unit) {
         }
         if (updateState.isNotBlank()) {
             Text(updateState, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+
+        HorizontalDivider()
+
+        Text("广告过滤（订阅）", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "一行一个订阅链接，和 AdGuard 一样直接贴规则地址即可。" +
+                "支持 smartdns 的 address /域名/#、hosts、AdGuard 语法和纯域名清单；" +
+                "更新后自动重载内核。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        OutlinedTextField(
+            value = adUrls,
+            onValueChange = {
+                adUrls = it
+                prefs.adUrls = it
+            },
+            label = { Text("订阅链接") },
+            modifier = Modifier.fillMaxWidth(),
+            textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+            minLines = 3,
+            maxLines = 6
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = {
+                    if (adBusy) return@Button
+                    adBusy = true
+                    scope.launch {
+                        adState = "准备中…"
+                        val r = withContext(Dispatchers.IO) {
+                            AdListUpdater.update(context) { p -> adState = p }
+                        }
+                        adState = r.message
+                        if (r.ok && AppState.engineRunning.value) {
+                            SmartDnsService.restart(context)
+                            adState = r.message + "，内核已重载"
+                        }
+                        adBusy = false
+                    }
+                },
+                enabled = !adBusy
+            ) { Text(if (adBusy) "更新中…" else "立即更新规则") }
+
+            OutlinedButton(
+                onClick = {
+                    adUrls = AdListUpdater.DEFAULT_URL
+                    prefs.adUrls = adUrls
+                    adState = "已恢复默认订阅（点「立即更新规则」生效）"
+                }
+            ) { Text("恢复默认") }
+
+            if (adBusy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
+
+        val last = prefs.adLastUpdate
+        if (last > 0) {
+            val stamp = remember(last) {
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(last))
+            }
+            Text(
+                "上次更新：$stamp",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        val shown = adState.ifBlank { prefs.adLastResult }
+        if (shown.isNotBlank()) {
+            Text(shown, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
 
         HorizontalDivider()

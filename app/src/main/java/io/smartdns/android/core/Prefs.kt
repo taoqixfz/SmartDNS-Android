@@ -29,4 +29,19 @@ class Prefs(context: Context) {
     var manifestUrl: String
         get() = sp.getString("manifest_url", BuildConfig.DEFAULT_MANIFEST_URL) ?: ""
         set(value) = sp.edit().putString("manifest_url", value.trim()).apply()
+
+    /** 广告过滤订阅链接，一行一个 */
+    var adUrls: String
+        get() = sp.getString("ad_urls", AdListUpdater.DEFAULT_URL) ?: AdListUpdater.DEFAULT_URL
+        set(value) = sp.edit().putString("ad_urls", value).apply()
+
+    /** 上次成功拉取订阅的时间戳（0 表示从未更新） */
+    var adLastUpdate: Long
+        get() = sp.getLong("ad_last_update", 0L)
+        set(value) = sp.edit().putLong("ad_last_update", value).apply()
+
+    /** 上次更新的结果，给界面回显用 */
+    var adLastResult: String
+        get() = sp.getString("ad_last_result", "") ?: ""
+        set(value) = sp.edit().putString("ad_last_result", value).apply()
 }

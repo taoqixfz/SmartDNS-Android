@@ -113,7 +113,7 @@ class SmartDnsService : Service() {
         RuntimeInstaller.ensureCaFile(this)
         RuntimeInstaller.ensureCacheFile(this)
         RuntimeInstaller.ensureTlsCertConfig(this)
-        RuntimeInstaller.ensureAdList(this)
+        RuntimeInstaller.ensureRuleInclude(this)
         RuntimeInstaller.ensureDefaultConfig(this)
 
         AppState.runtimeVersion.value = RuntimeInstaller.version(this)
@@ -144,7 +144,7 @@ class SmartDnsService : Service() {
                 RuntimeInstaller.ensureCaFile(this)
                 RuntimeInstaller.ensureCacheFile(this)
                 RuntimeInstaller.ensureTlsCertConfig(this)
-                RuntimeInstaller.ensureAdList(this)
+                RuntimeInstaller.ensureRuleInclude(this)
             }
             val p = launchProcess()
             if (p == null) {

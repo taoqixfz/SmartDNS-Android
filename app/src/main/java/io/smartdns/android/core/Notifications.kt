@@ -5,8 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import io.smartdns.android.R
 
 object Notifications {
@@ -19,10 +20,17 @@ object Notifications {
 
     private fun appIcon(ctx: Context): Bitmap? {
         appIcon?.let { return it }
+        // 不再去解 @mipmap/ic_launcher：
+        //   1) 它在 API 26+ 是 adaptive-icon 的 XML，BitmapFactory 直接返回 null；
+        //   2) 个别 ROM（HyperOS/MIUI）会把首次安装时的应用图标缓存下来，
+        //      桌面图标新的、通知栏还是旧的那个。
+        // 所以这里用一张自带的彩色矢量图（绿底白线地球）现画成位图，
+        // 得到什么就是什么，不受包图标缓存影响。
         val bmp = runCatching {
-            BitmapFactory.decodeResource(ctx.resources, R.mipmap.ic_launcher)
+            ContextCompat.getDrawable(ctx, R.drawable.ic_brand)?.toBitmap(192, 192)
         }.getOrNull()
         appIcon = bmp
+        AppState.log("通知大图标：${bmp?.let { "${it.width}x${it.height}" } ?: "生成失败，退回系统默认"}")
         return bmp
     }
 

@@ -275,36 +275,55 @@ object RuntimeInstaller {
     }
 
     /**
-     * 广告/追踪清单：配置里的 `domain-set ... -file .../conf/adlist.conf` 要有个真实文件，
-     * 否则内核启动时报 domain-set 加载失败、整条 address 规则失效（表现为「广告过滤没生效」）。
-     * 只在文件不存在或被清空时写入，用户自己改过就不动。
+     * 广告过滤的挂载点。
+     *
+     * 规则本体由 [AdListUpdater] 按订阅生成到 conf/rules.generated.conf，
+     * 这里只负责两件事：
+     *  1. 保证 rules.generated.conf 存在（空文件内核也能读）；
+     *  2. 主配置里挂一行 `conf-file <绝对路径>`，并在升级时把老版本自动塞进去的
+     *     `domain-set -name adlist` 两行注释掉，避免新旧规则同时生效。
      */
-    fun ensureAdList(ctx: Context) {
+    fun ensureRuleInclude(ctx: Context) {
         runCatching {
             ensureDirs(ctx)
-            val target = File(confDir(ctx), "adlist.conf")
-            if (!target.isFile || target.length() == 0L) {
-                ctx.assets.open("adlist.conf").use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
-                AppState.log("规则文件已就位：${target.absolutePath}")
+            val gen = AdListUpdater.generatedConf(ctx)
+            if (!gen.isFile) {
+                gen.writeText("# 由 App 自动生成：广告过滤订阅规则（设置 → 广告过滤 里更新）\n")
             }
 
-            // 老版本升级上来的配置里没有这两行，补上；用户自己删掉过就不再补
             val conf = confFile(ctx)
             if (!conf.isFile) return
+
+            // 1) 迁移老版本的内置清单：注释掉，不再生效
+            val old = conf.readText()
+            if (old.contains("domain-set -name adlist") || old.contains("address /domain-set:adlist/")) {
+                val migrated = old.lines().joinToString("\n") { line ->
+                    val t = line.trim()
+                    if ((t.startsWith("domain-set -name adlist") || t.startsWith("address /domain-set:adlist/"))
+                        && !t.startsWith("#")
+                    ) {
+                        "#[已由订阅规则取代] $line"
+                    } else {
+                        line
+                    }
+                }
+                conf.writeText(migrated)
+                AppState.log("配置迁移：内置 adlist 规则已停用，改用订阅规则")
+            }
+
+            // 2) 挂上 conf-file
             val text = conf.readText()
-            val hasActiveRule = text.lineSequence()
-                .map { it.substringBefore('#').trim() }
-                .any { it.startsWith("domain-set -name adlist") }
-            if (hasActiveRule) return
-            if (text.contains("# no-adlist")) return
+            val wired = text.lines().any { line ->
+                val t = line.trim()
+                !t.startsWith("#") && t.startsWith("conf-file") && t.contains("rules.generated.conf")
+            }
+            if (wired) return
+
             conf.appendText(
-                "\n# 由 App 自动补充：广告/追踪过滤（清单见 conf/adlist.conf，删掉这两行即关闭）\n" +
-                    "domain-set -name adlist -type list -file ${target.absolutePath}\n" +
-                    "address /domain-set:adlist/#\n"
+                "\n# 由 App 自动补充：广告过滤订阅规则（在「设置 → 广告过滤」里维护订阅链接）\n" +
+                    "conf-file ${gen.absolutePath}\n"
             )
-            AppState.log("配置补全：广告过滤规则（domain-set adlist）")
+            AppState.log("配置补全：conf-file → ${gen.absolutePath}")
         }
     }
 

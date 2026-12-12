@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知的大图标（彩色）：绿底白线地球，和桌面图标同一套视觉。
+     刻意做成独立的矢量图，不引用 @mipmap/ic_launcher——
+     后者是 adaptive-icon 的 XML，BitmapFactory 解不出来；而且部分 ROM 会缓存
+     首次安装时的应用图标，直接画自己的图能彻底绕开那层缓存。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- 绿色圆底 -->
+    <path
+        android:fillColor="#FF44AA00"
+        android:pathData="M4,48a44,44 0 1,0 88,0a44,44 0 1,0 -88,0" />
+    <!-- 地球外圈 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6"
+        android:pathData="M18,48a30,30 0 1,0 60,0a30,30 0 1,0 -60,0" />
+    <!-- 赤道 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:pathData="M19,48h58" />
+    <!-- 经线 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:pathData="M48,18a15,30 0 0,0 0,60a15,30 0 0,0 0,-60" />
+</vector>
