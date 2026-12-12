@@ -24,6 +24,19 @@ android {
         buildConfigField("String", "DEFAULT_MANIFEST_URL", "\"https://github.com/taoqixfz/smartdns-android/releases/latest/download/manifest.json\"")
     }
 
+    signingConfigs {
+        // 固定签名。CI 每次跑都是全新容器，如果沿用 AGP 自动生成的 debug keystore，
+        // 每个 APK 的签名都不一样，装新版会报 INSTALL_FAILED_UPDATE_INCOMPATIBLE，
+        // 只能卸载重装、配置全丢。所以把 keystore 随仓库固定下来。
+        // 换掉这个 keystore = 所有已安装用户都必须卸载重装。
+        create("release") {
+            storeFile = rootProject.file("keystore/smartdns-release.jks")
+            storePassword = "smartdns-2026"
+            keyAlias = "smartdns"
+            keyPassword = "smartdns-2026"
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -34,8 +47,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // 用 debug 签名，方便直接安装测试；正式上架再换成自己的 keystore
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
