@@ -191,6 +191,40 @@ object RuntimeInstaller {
         }
     }
 
+    /**
+     * 广告/追踪清单：配置里的 `domain-set ... -file .../conf/adlist.conf` 要有个真实文件，
+     * 否则内核启动时报 domain-set 加载失败、整条 address 规则失效（表现为「广告过滤没生效」）。
+     * 只在文件不存在或被清空时写入，用户自己改过就不动。
+     */
+    fun ensureAdList(ctx: Context) {
+        runCatching {
+            ensureDirs(ctx)
+            val target = File(confDir(ctx), "adlist.conf")
+            if (!target.isFile || target.length() == 0L) {
+                ctx.assets.open("adlist.conf").use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+                AppState.log("规则文件已就位：${target.absolutePath}")
+            }
+
+            // 老版本升级上来的配置里没有这两行，补上；用户自己删掉过就不再补
+            val conf = confFile(ctx)
+            if (!conf.isFile) return
+            val text = conf.readText()
+            val hasActiveRule = text.lineSequence()
+                .map { it.substringBefore('#').trim() }
+                .any { it.startsWith("domain-set -name adlist") }
+            if (hasActiveRule) return
+            if (text.contains("# no-adlist")) return
+            conf.appendText(
+                "\n# 由 App 自动补充：广告/追踪过滤（清单见 conf/adlist.conf，删掉这两行即关闭）\n" +
+                    "domain-set -name adlist -type list -file ${target.absolutePath}\n" +
+                    "address /domain-set:adlist/#\n"
+            )
+            AppState.log("配置补全：广告过滤规则（domain-set adlist）")
+        }
+    }
+
     /** 首次启动写入默认配置；已存在则不动（升级不覆盖用户配置）。 */
     fun ensureDefaultConfig(ctx: Context) {
         val target = confFile(ctx)
